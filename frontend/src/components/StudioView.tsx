@@ -41,7 +41,8 @@ interface StudioViewProps {
   onRateChange: (r: number) => void;
   onUpdateCues: (cues: Cue[], markDirty?: boolean) => void;
   onSaveReview: () => Promise<void>;
-  onCreateCue: (at: number, text: string) => Promise<void>;
+  onCreateCue: (at: number, text: string) => Promise<boolean>;
+  onEditPhrase: (index: number, text: string) => void;
   onDeleteCue: (cueId: number) => Promise<void>;
   onRegenerateCue: (cueId: number, provider: "local" | "foundry", forceOverwrite: boolean) => Promise<{
     applied: boolean;
@@ -68,6 +69,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   onUpdateCues,
   onSaveReview,
   onCreateCue,
+  onEditPhrase,
   onDeleteCue,
   onRegenerateCue,
   onRenderVideo,
@@ -95,7 +97,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
   const [filterStatus, setFilterStatus] = useState<"all" | ReviewStatus | "conflicts">("all");
   const [compareMode, setCompareMode] = useState<"side" | "after" | "before">("side");
 
-  const [previewInfo, setPreviewInfo] = useState<Record<number, { duration: number; provider: string; url: string }>>({});
+  const [previewInfo, setPreviewInfo] = useState<Record<number, { duration: number; provider: string; url: string; key: string }>>({});
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewingId, setPreviewingId] = useState<number | null>(null);
   const [regenConfirm, setRegenConfirm] = useState<{ cueId: number; proposed: string; provider: string } | null>(null);
 
@@ -110,6 +113,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     setPlaying(false);
     setVideoError(null);
     setRegenConfirm(null);
+    setPreviewError(null);
     if (!project) {
       setWaveform(null);
       setSelectedCueId(null);
@@ -139,11 +143,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
     }
   }, [captionsOn, useDescribed, project?.latest_export?.version]);
 
+  useEffect(() => {
+    if (!project?.latest_export) setUseDescribed(false);
+  }, [project?.latest_export]);
+
+  const previewKey = (cue: Cue) => JSON.stringify([project?.job, cue.text, voice, rate]);
+  const matchingPreview = (cue: Cue) => previewInfo[cue.id]?.key === previewKey(cue) ? previewInfo[cue.id] : null;
+
   // Detect speech overlap / gap warning for a cue
   const getConflictInfo = (cue: Cue): string | null => {
     if (!project) return null;
-    const protectedSpans = project.phrases.length ? project.phrases : project.busy;
-    const preview = previewInfo[cue.id];
+    const protectedSpans = [...project.phrases, ...(project.busy || [])];
+    const preview = matchingPreview(cue);
     const estLen = preview ? preview.duration : Math.max(1.2, cue.text.trim().split(/\s+/).length / 2.6);
     const inSpeech = protectedSpans.some((s) => cue.at >= s.start - 0.2 && cue.at <= s.end + 0.2);
     if (inSpeech) {
@@ -162,7 +173,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
       if (filterStatus === "conflicts") return Boolean(getConflictInfo(c));
       return (c.review_status || "pending") === filterStatus;
     });
-  }, [project?.cues, filterStatus, previewInfo]);
+  }, [project?.cues, project?.phrases, project?.busy, filterStatus, previewInfo, rate, voice]);
 
   const activeCue = useMemo(() => {
     if (!project) return null;
@@ -193,7 +204,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (!project) return;
+      if (!project || saving || rendering || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === " " && ["BUTTON", "SUMMARY", "A"].includes(tag)) return;
       if (e.key === " " || e.key.toLowerCase() === "k") {
         e.preventDefault();
         togglePlay();
@@ -203,9 +215,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
       } else if (e.key.toLowerCase() === "l") {
         e.preventDefault();
         seekTo(currentTime + 5);
-      } else if (e.key.toLowerCase() === "c") {
+      } else if (e.key.toLowerCase() === "c" && useDescribed && project.latest_export) {
         setCaptionsOn((v) => !v);
-      } else if (e.key.toLowerCase() === "a" && activeCue) {
+      } else if (e.key.toLowerCase() === "a" && activeCue?.text.trim()) {
         updateCueField(activeCue.id, { review_status: "approved" });
       } else if (e.key.toLowerCase() === "r" && activeCue) {
         updateCueField(activeCue.id, { review_status: "rejected" });
@@ -225,7 +237,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [project, currentTime, activeCue, activeIndex]);
+  }, [project, currentTime, activeCue, activeIndex, saving, rendering, useDescribed]);
 
   if (!project) {
     return (
@@ -247,6 +259,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
   }
 
   const updateCueField = (id: number, patch: Partial<Cue>) => {
+    if (patch.text !== undefined) { setPreviewError(null); setRegenConfirm(null); }
     const next = project.cues.map((c) => {
       if (c.id !== id) return c;
       const edited = patch.text !== undefined && patch.text !== c.text ? true : c.human_edited;
@@ -257,21 +270,24 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
   const handlePreview = async (cue: Cue) => {
     if (!cue.text.trim()) return;
+    setPreviewError(null);
     setPreviewingId(cue.id);
     try {
       const ttsMode: "local" | "azure" =
-        cloudStatus?.speech_available && (project.mode === "azure" || project.providers?.tts === "azure")
+        project.mode === "azure" || project.providers?.tts === "azure"
           ? "azure"
           : "local";
       const res = await api.previewCue(project.job, cue.id, cue.text, ttsMode, voice, rate);
-      setPreviewInfo((prev) => ({ ...prev, [cue.id]: res }));
+      setPreviewInfo((prev) => ({ ...prev, [cue.id]: { ...res, key: previewKey(cue) } }));
       if (previewAudioRef.current) {
         previewAudioRef.current.src = res.url;
         await previewAudioRef.current.play();
       }
       onAnnounce(`Preview ready (${res.duration}s via ${res.provider}).`);
     } catch (err) {
-      onAnnounce(err instanceof Error ? err.message : "Preview failed.");
+      const message = err instanceof Error ? err.message : "Preview failed.";
+      setPreviewError(message);
+      onAnnounce(message);
     } finally {
       setPreviewingId(null);
     }
@@ -294,18 +310,19 @@ export const StudioView: React.FC<StudioViewProps> = ({
       : `/api/${project.job}/media/source.mp4`;
 
   const approvedCount = project.cues.filter((c) => c.review_status === "approved" && c.text.trim()).length;
+  const azureVoice = project.mode === "azure" || project.providers?.tts === "azure";
   const voices: VoiceOption[] = cloudStatus?.voices?.length
     ? cloudStatus.voices
     : [{ id: "en-US-JennyNeural", label: "Jenny (US English)" }];
 
   return (
-    <div className="flex flex-col h-[calc(100vh-52px)] min-h-[640px]">
+    <div className="flex flex-col lg:h-[calc(100vh-52px)] lg:min-h-[760px]">
       <audio ref={previewAudioRef} className="hidden" />
 
       {/* Main Split: Video Stage + Right Inspector */}
-      <div className="flex-1 min-h-0 grid lg:grid-cols-12">
+      <div className="lg:flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">
         {/* Central Video Stage */}
-        <div className="lg:col-span-7 xl:col-span-8 flex flex-col min-h-0 border-r" style={{ borderColor: "var(--border-subtle)" }}>
+        <div className="lg:col-span-7 xl:col-span-8 flex flex-col min-w-0 min-h-0 border-r" style={{ borderColor: "var(--border-subtle)" }}>
           {/* Version Switch & Coverage Bar */}
           <div
             className="px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -359,7 +376,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </div>
 
           {/* Video Viewport */}
-          <div className="flex-1 min-h-0 flex flex-col justify-center p-3 overflow-hidden" style={{ background: "var(--bg-inset)" }}>
+          <div className="lg:flex-1 min-h-0 flex flex-col justify-center p-3 overflow-hidden" style={{ background: "var(--bg-inset)" }}>
             <div className="relative w-full h-full max-h-full flex items-center justify-center">
               <video
                 ref={videoRef}
@@ -374,7 +391,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 onEnded={() => setPlaying(false)}
                 onError={() => setVideoError("Could not decode video stream in browser.")}
                 onClick={togglePlay}
-                className="max-h-full max-w-full rounded-md bg-black aspect-video cursor-pointer"
+                className="w-full lg:w-auto max-h-full max-w-full rounded-md bg-black aspect-video cursor-pointer"
                 aria-label={`${project.title} video preview`}
               >
                 {useDescribed && project.latest_export && (
@@ -480,13 +497,15 @@ export const StudioView: React.FC<StudioViewProps> = ({
               </select>
               <button
                 type="button"
-                aria-pressed={captionsOn}
+                disabled={!useDescribed || !project.latest_export}
+                title={useDescribed ? "Toggle captions" : "Captions are available with the described export"}
+                aria-pressed={useDescribed && captionsOn}
                 onClick={() => setCaptionsOn((v) => !v)}
                 aria-label="Toggle captions track"
                 className="p-1.5 rounded border cursor-pointer"
                 style={{
-                  borderColor: captionsOn ? "var(--accent-primary)" : "var(--border-subtle)",
-                  color: captionsOn ? "var(--accent-primary)" : "var(--text-secondary)",
+                  borderColor: useDescribed && captionsOn ? "var(--accent-primary)" : "var(--border-subtle)",
+                  color: useDescribed && captionsOn ? "var(--accent-primary)" : "var(--text-secondary)",
                 }}
               >
                 <Subtitles className="w-4 h-4" />
@@ -502,25 +521,34 @@ export const StudioView: React.FC<StudioViewProps> = ({
             </div>
           </div>
 
-          {/* Clickable Instructor Transcript */}
+          {project.providers?.fallback_notice && (
+            <p role="status" className="px-4 py-2 text-xs" style={{ color: "var(--accent-warn)" }}>
+              {project.providers.fallback_notice}
+            </p>
+          )}
+          {/* Transcript timing stays tied to the source. */}
           <details className="border-t text-xs" style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}>
             <summary className="px-4 py-2 font-semibold cursor-pointer select-none" style={{ color: "var(--text-secondary)" }}>
-              Instructor Transcript ({project.phrases.length} segments)
+              Instructor Transcript ({project.phrases.length} segments) · Review text
             </summary>
-            <div className="px-4 pb-3 max-h-28 overflow-y-auto space-y-1">
+            <div className="px-4 pb-3 lg:max-h-32 overflow-y-auto space-y-1">
               {project.phrases.length ? (
                 project.phrases.map((p, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => seekTo(p.start)}
-                    className="w-full text-left flex gap-3 px-2 py-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-                  >
-                    <span className="font-mono-tech shrink-0" style={{ color: "var(--accent-audio)" }}>
+                  <div key={idx} className="flex gap-2 items-center py-0.5">
+                    <button type="button" onClick={() => seekTo(p.start)}
+                      aria-label={"Seek to " + formatStamp(p.start)}
+                      className="font-mono-tech shrink-0 text-left cursor-pointer hover:underline"
+                      style={{ color: "var(--accent-audio)" }}>
                       {formatStamp(p.start)}
-                    </span>
-                    <span>{p.text}</span>
-                  </button>
+                      {p.edited && <span className="block text-[10px]">Edited</span>}
+                    </button>
+                    <input value={p.text} maxLength={2000}
+                      aria-label={"Transcript segment " + (idx + 1)}
+                      aria-invalid={!p.text.trim()}
+                      onChange={e => onEditPhrase(idx, e.target.value)}
+                      className="w-full min-w-0 text-xs px-2 py-1.5 rounded border"
+                      style={{ background: "var(--bg-inset)", borderColor: p.text.trim() ? "var(--border-strong)" : "var(--accent-danger)" }} />
+                  </div>
                 ))
               ) : (
                 <p style={{ color: "var(--text-muted)" }}>
@@ -534,12 +562,12 @@ export const StudioView: React.FC<StudioViewProps> = ({
         {/* Right Cue Inspector */}
         <aside
           aria-label="Narration cue inspector"
-          className="lg:col-span-5 xl:col-span-4 flex flex-col min-h-0"
+          className="lg:col-span-5 xl:col-span-4 flex flex-col min-w-0 min-h-0"
           style={{ background: "var(--bg-surface)" }}
         >
           {/* Inspector Header & Filters */}
           <div className="px-4 py-2.5 border-b space-y-2" style={{ borderColor: "var(--border-subtle)" }}>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-bold">Cue Inspector</h2>
                 <span className="font-mono-tech text-[11px] px-1.5 py-0.5 rounded" style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)" }}>
@@ -565,7 +593,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   e.preventDefault();
                   setCreatingCue(true);
                   try {
-                    await onCreateCue(currentTime, newCueText);
+                    if (!(await onCreateCue(currentTime, newCueText))) return;
                     setShowAddCue(false);
                     setNewCueText("");
                   } finally {
@@ -657,10 +685,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
           </div>
 
           {/* Active Cue Editor */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+          <div className="lg:flex-1 min-h-0 lg:overflow-y-auto p-3 space-y-2.5">
             {activeCue ? (
               <>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="font-mono-tech text-xs font-bold">Cue #{activeCue.id}</span>
                     <input
@@ -857,7 +885,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     className="px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 cursor-pointer border"
                     style={{
                       background: activeCue.review_status === "rejected" ? "var(--accent-danger)" : "var(--bg-elevated)",
-                      color: activeCue.review_status === "rejected" ? "#FFFFFF" : "var(--text-primary)",
+                      color: activeCue.review_status === "rejected" ? "var(--accent-primary-ink)" : "var(--text-primary)",
                       borderColor: activeCue.review_status === "rejected" ? "var(--accent-danger)" : "var(--border-subtle)",
                     }}
                   >
@@ -894,7 +922,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   </button>
                 </div>
 
-                {previewInfo[activeCue.id] && (
+                {previewError && <p role="alert" className="text-xs" style={{ color: "var(--accent-danger)" }}>{previewError}</p>}
+                {matchingPreview(activeCue) && (
                   <div className="text-[11px] font-mono-tech" style={{ color: "var(--accent-audio)" }}>
                     Measured voice: {previewInfo[activeCue.id].duration}s ({previewInfo[activeCue.id].provider})
                   </div>
@@ -912,11 +941,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          await onRegenerateCue(activeCue.id, "local", true);
+                          updateCueField(activeCue.id, { text: regenConfirm.proposed, review_status: "pending" });
                           setRegenConfirm(null);
                         }}
                         className="px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer"
-                        style={{ background: "var(--accent-warn)", color: "#1A1400" }}
+                        style={{ background: "var(--accent-warn)", color: "var(--accent-primary-ink)" }}
                       >
                         Apply Proposal
                       </button>
@@ -945,12 +974,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
               <label className="space-y-1">
                 <span style={{ color: "var(--text-secondary)" }}>Voice</span>
                 <select
-                  value={voice}
+                  disabled={!azureVoice}
+                  value={azureVoice ? voice : "local"}
                   onChange={(e) => onVoiceChange(e.target.value)}
                   className="w-full px-2 py-1 rounded border text-[11px]"
                   style={{ background: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}
                 >
-                  {voices.map((v) => (
+                  {!azureVoice && <option value="local">Local voice</option>}
+                  {azureVoice && voices.map((v) => (
                     <option key={v.id} value={v.id}>{v.label}</option>
                   ))}
                 </select>

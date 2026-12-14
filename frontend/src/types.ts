@@ -3,6 +3,7 @@ export type AppView = "landing" | "projects" | "import" | "studio" | "exports" |
 export type ReviewStatus = "pending" | "approved" | "rejected";
 
 export interface Phrase {
+  edited?: boolean;
   start: number;
   end: number;
   text: string;
@@ -62,6 +63,7 @@ export interface ExportVersion {
 }
 
 export interface ProjectData {
+  revision: number;
   job: string;
   title: string;
   duration: number;

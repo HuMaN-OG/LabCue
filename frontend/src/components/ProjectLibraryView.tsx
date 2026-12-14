@@ -349,7 +349,7 @@ export const ProjectLibraryView: React.FC<ProjectLibraryViewProps> = ({
                   void onDelete(target.job);
                 }}
                 className="px-3.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer"
-                style={{ background: "var(--accent-danger)", color: "#FFFFFF" }}
+                style={{ background: "var(--accent-danger)", color: "var(--accent-primary-ink)" }}
               >
                 Delete Permanently
               </button>

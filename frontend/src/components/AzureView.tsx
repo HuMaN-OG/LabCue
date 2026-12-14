@@ -62,10 +62,10 @@ export const AzureView: React.FC<{ onStatusRefresh?: () => void }> = ({ onStatus
     title: string,
     subtitle: string,
     state: AzureServiceState,
-    testKey: "speech" | "vision" | "foundry"
+    testKey: "speech" | "vision" | "foundry" | null
   ) => {
     const meta = STATUS_LABELS[state.status] || { label: state.status, color: "var(--text-secondary)" };
-    const isTesting = testing === testKey;
+    const isTesting = testKey !== null && testing === testKey;
     return (
       <article
         className="rounded-lg border p-4 flex flex-col justify-between gap-3"
@@ -87,7 +87,7 @@ export const AzureView: React.FC<{ onStatusRefresh?: () => void }> = ({ onStatus
           <span className="font-mono-tech" style={{ color: "var(--text-muted)" }}>
             {state.checked_at ? `Checked: ${state.checked_at.slice(0, 19)}Z` : "Never live-tested"}
           </span>
-          <button
+          {testKey && <button
             type="button"
             disabled={isTesting || state.status === "not_configured" || state.status === "disabled"}
             onClick={() => void runTest(testKey)}
@@ -95,8 +95,8 @@ export const AzureView: React.FC<{ onStatusRefresh?: () => void }> = ({ onStatus
             style={{ borderColor: "var(--border-strong)", background: "var(--bg-elevated)" }}
           >
             {isTesting ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-            Verify Live
-          </button>
+            {testKey === "speech" ? "Check voice list" : testKey === "foundry" ? "Check text chat" : "Verify Live"}
+          </button>}
         </div>
       </article>
     );
@@ -176,9 +176,9 @@ export const AzureView: React.FC<{ onStatusRefresh?: () => void }> = ({ onStatus
           <div className="grid md:grid-cols-2 gap-4">
             {renderCard(
               "Azure Speech-to-Text (Short Audio REST)",
-              "Transcribes segmented 16 kHz PCM utterances when audible spans exist.",
+              "For recognition and synthesis, run tools/check_azure.py --provider speech --live after approving cloud use.",
               overview.services.speech_stt,
-              "speech"
+              null
             )}
             {renderCard(
               "Azure Neural Text-to-Speech (SSML)",

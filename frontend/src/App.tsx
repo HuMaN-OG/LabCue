@@ -40,7 +40,18 @@ export const App: React.FC = () => {
   const [highContrast, setHighContrast] = useState(() => localStorage.getItem("labcue-hc") === "1");
   const [reducedMotion, setReducedMotion] = useState(() => localStorage.getItem("labcue-rm") === "1");
   const [view, setView] = useState<AppView>("landing");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1024);
+
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const resize = () => setSidebarOpen(desktop.matches);
+    desktop.addEventListener("change", resize);
+    return () => desktop.removeEventListener("change", resize);
+  }, []);
+
+  useEffect(() => {
+    if (window.innerWidth < 1024) setSidebarOpen(false);
+  }, [view]);
 
   const [cloudStatus, setCloudStatus] = useState<CloudStatus | null>(null);
   const [health, setHealth] = useState<HealthInfo | null>(null);
@@ -97,11 +108,32 @@ export const App: React.FC = () => {
     };
   }, [refreshMeta]);
 
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
   const announce = (msg: string) => {
     setLiveMessage(msg);
   };
 
+  const navigate = (to: AppView) => {
+    if (saving || rendering) return;
+    if (to === "import" && dirty) {
+      setErrorBanner("Save your review in the studio before importing another project.");
+      return;
+    }
+    setView(to);
+    if (window.innerWidth < 1024) setSidebarOpen(false);
+  };
+
   const loadProject = async (job: string) => {
+    if (saving || rendering || (dirty && !(await saveReview()))) return;
     setErrorBanner(null);
     try {
       const data = await api.getProject(job);
@@ -119,6 +151,7 @@ export const App: React.FC = () => {
   };
 
   const handleOpenSample = async () => {
+    if (saving || rendering || (dirty && !(await saveReview()))) return;
     setBusyDemo(true);
     setErrorBanner(null);
     try {
@@ -127,6 +160,7 @@ export const App: React.FC = () => {
       setPastCues([]);
       setFutureCues([]);
       setDirty(false);
+      setRenderStatusMsg(null);
       setView("studio");
       announce("Worked example opened in Studio.");
       void refreshMeta();
@@ -139,9 +173,10 @@ export const App: React.FC = () => {
 
   const updateCues = (nextCues: Cue[], markDirty = true) => {
     if (!project) return;
+    setRenderStatusMsg(null);
     setPastCues((prev) => [...prev.slice(-24), project.cues]);
     setFutureCues([]);
-    setProject({ ...project, cues: nextCues });
+    setProject({ ...project, latest_export: undefined, scheduler: undefined, coverage: null, cues: nextCues });
     if (markDirty) setDirty(true);
   };
 
@@ -150,7 +185,8 @@ export const App: React.FC = () => {
     const prev = pastCues[pastCues.length - 1];
     setPastCues((p) => p.slice(0, -1));
     setFutureCues((f) => [project.cues, ...f]);
-    setProject({ ...project, cues: prev });
+    setRenderStatusMsg(null);
+    setProject({ ...project, latest_export: undefined, scheduler: undefined, coverage: null, cues: prev });
     setDirty(true);
     announce("Undid cue change.");
   };
@@ -160,13 +196,14 @@ export const App: React.FC = () => {
     const next = futureCues[0];
     setFutureCues((f) => f.slice(1));
     setPastCues((p) => [...p, project.cues]);
-    setProject({ ...project, cues: next });
+    setRenderStatusMsg(null);
+    setProject({ ...project, latest_export: undefined, scheduler: undefined, coverage: null, cues: next });
     setDirty(true);
     announce("Redid cue change.");
   };
 
   const saveReview = async (): Promise<ProjectData | null> => {
-    if (!project) return null;
+    if (!project || saving || rendering) return null;
     setSaving(true);
     setErrorBanner(null);
     try {
@@ -176,7 +213,7 @@ export const App: React.FC = () => {
         review_status: c.review_status || "pending",
         at: c.at,
       }));
-      const updated = await api.saveReview(project.job, rows);
+      const updated = await api.saveReview(project.job, rows, project.revision, project.phrases.map(p => p.text));
       setProject(updated);
       setDirty(false);
       announce("Review saved.");
@@ -191,10 +228,36 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleRender = async () => {
-    if (!project) return;
+  // A structural edit returns a whole project. Persist pending changes first.
+  const changeCues = async (apply: (saved: ProjectData) => Promise<ProjectData | null>) => {
+    if (saving || rendering || !project) return false;
     const saved = dirty ? await saveReview() : project;
-    const target = saved || project;
+    if (!saved) return false;
+    setSaving(true);
+    setErrorBanner(null);
+    try {
+      const updated = await apply(saved);
+      if (updated) {
+        setProject(updated);
+        setPastCues([]);
+        setFutureCues([]);
+        setDirty(false);
+        setRenderStatusMsg(null);
+        void refreshMeta();
+      }
+      return true;
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Could not update the cue.");
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRender = async () => {
+    if (!project || saving || rendering) return;
+    const target = dirty ? await saveReview() : project;
+    if (!target) return;
     const approved = target.cues
       .filter((c) => c.review_status === "approved" && c.text.trim())
       .map((c) => ({ id: c.id, text: c.text.trim() }));
@@ -207,7 +270,7 @@ export const App: React.FC = () => {
     setRenderStatusMsg("Starting synthesis and scheduling…");
 
     try {
-      const started = await api.renderAsync(target.job, approved, voice, rate);
+      const started = await api.renderAsync(target.job, approved, voice, rate, target.revision);
       renderPollRef.current = window.setInterval(async () => {
         try {
           const st = await api.jobStatus(started.job_id);
@@ -230,6 +293,7 @@ export const App: React.FC = () => {
         } catch (err) {
           if (renderPollRef.current) window.clearInterval(renderPollRef.current);
           setRendering(false);
+          setRenderStatusMsg(null);
           setErrorBanner(err instanceof Error ? err.message : "Failed to check render progress.");
         }
       }, 450);
@@ -243,6 +307,7 @@ export const App: React.FC = () => {
   // Global Ctrl+S / Ctrl+Z / Ctrl+Shift+Z
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (saving || rendering) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         if (project && view === "studio") {
           e.preventDefault();
@@ -258,7 +323,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [project, view, pastCues, futureCues, dirty]);
+  }, [project, view, pastCues, futureCues, dirty, saving, rendering]);
 
   if (view === "landing") {
     return (
@@ -290,20 +355,21 @@ export const App: React.FC = () => {
   ];
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ background: "var(--bg-canvas)", color: "var(--text-primary)" }}>
+    <div className="h-dvh flex flex-col" style={{ background: "var(--bg-canvas)", color: "var(--text-primary)" }}>
       <div role="status" aria-live="polite" className="sr-only">
         {liveMessage}
       </div>
 
       {/* Top Workspace Bar */}
       <header
-        className="h-[52px] px-3 border-b flex items-center justify-between gap-3 shrink-0"
+        className="h-[52px] px-2 sm:px-3 border-b flex items-center justify-between gap-1 sm:gap-3 shrink-0"
         style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => setSidebarOpen((v) => !v)}
+            aria-expanded={sidebarOpen}
             aria-label={sidebarOpen ? "Collapse navigation sidebar" : "Expand navigation sidebar"}
             className="p-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
             style={{ color: "var(--text-secondary)" }}
@@ -313,7 +379,7 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setView("landing")}
+            onClick={() => navigate("landing")}
             className="cursor-pointer rounded focus-visible:outline-offset-4"
             title="Back to LabCue overview"
           >
@@ -321,7 +387,7 @@ export const App: React.FC = () => {
           </button>
 
           {project && (
-            <div className="hidden md:flex items-center gap-2 pl-3 ml-1 border-l min-w-0" style={{ borderColor: "var(--border-subtle)" }}>
+            <div className="hidden lg:flex items-center gap-2 pl-3 ml-1 border-l min-w-0" style={{ borderColor: "var(--border-subtle)" }}>
               <span className="text-xs font-semibold truncate max-w-[260px]" title={project.title}>
                 {project.title}
               </span>
@@ -342,12 +408,13 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          {dirty && <span className="lg:hidden text-[10px]" style={{color:"var(--accent-warn)"}}>Unsaved</span>}
           {view === "studio" && project && (
             <div className="hidden sm:flex items-center gap-1 mr-1">
               <button
                 type="button"
                 onClick={undo}
-                disabled={!pastCues.length}
+                disabled={saving || rendering || !pastCues.length}
                 aria-label="Undo cue edit"
                 className="p-1.5 rounded border cursor-pointer disabled:opacity-35"
                 style={{ borderColor: "var(--border-subtle)" }}
@@ -357,7 +424,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={redo}
-                disabled={!futureCues.length}
+                disabled={saving || rendering || !futureCues.length}
                 aria-label="Redo cue edit"
                 className="p-1.5 rounded border cursor-pointer disabled:opacity-35"
                 style={{ borderColor: "var(--border-subtle)" }}
@@ -369,8 +436,8 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setView("azure")}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer"
+            onClick={() => navigate("azure")}
+            className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer"
             style={{ borderColor: "var(--border-subtle)", background: "var(--bg-canvas)", color: "var(--text-secondary)" }}
           >
             <span
@@ -395,7 +462,7 @@ export const App: React.FC = () => {
           {project && (
             <button
               type="button"
-              onClick={() => setView("exports")}
+              onClick={() => navigate("exports")}
               className="px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               style={{ background: "var(--accent-primary)", color: "var(--accent-primary-ink)" }}
             >
@@ -424,7 +491,7 @@ export const App: React.FC = () => {
         {sidebarOpen && (
           <aside
             aria-label="Primary workspace navigation"
-            className="w-52 shrink-0 border-r p-2.5 flex flex-col justify-between"
+            className="fixed top-[52px] bottom-0 left-0 z-40 lg:static overflow-y-auto w-52 shrink-0 border-r p-2.5 flex flex-col justify-between"
             style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
           >
             <nav className="space-y-1">
@@ -434,7 +501,7 @@ export const App: React.FC = () => {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setView(item.id)}
+                    onClick={() => navigate(item.id)}
                     aria-current={active ? "page" : undefined}
                     className="w-full px-3 py-2 rounded-md text-xs font-semibold flex items-center gap-2.5 cursor-pointer"
                     style={{
@@ -457,7 +524,7 @@ export const App: React.FC = () => {
           </aside>
         )}
 
-        <main className="flex-1 min-w-0 overflow-y-auto">
+        <main className="flex-1 min-w-0 overflow-y-auto" inert={saving || rendering} aria-busy={saving || rendering}>
           {view === "projects" && (
             <ProjectLibraryView
               projects={projects}
@@ -465,19 +532,21 @@ export const App: React.FC = () => {
               loading={busyDemo}
               onOpenProject={(job) => void loadProject(job)}
               onOpenSample={() => void handleOpenSample()}
-              onGoImport={() => setView("import")}
+              onGoImport={() => navigate("import")}
               onRename={async (job, title) => {
+                if (project?.job === job && dirty && !(await saveReview())) return;
                 const updated = await api.renameProject(job, title);
                 if (project?.job === job) setProject(updated);
                 await refreshMeta();
               }}
               onDuplicate={async (job) => {
+                if (project?.job === job && dirty && !(await saveReview())) return;
                 await api.duplicateProject(job);
                 await refreshMeta();
               }}
               onDelete={async (job) => {
                 await api.deleteProject(job);
-                if (project?.job === job) setProject(null);
+                if (project?.job === job) { setProject(null); setDirty(false); }
                 await refreshMeta();
               }}
             />
@@ -490,6 +559,7 @@ export const App: React.FC = () => {
               maxSeconds={health?.max_seconds ?? 300}
               onComplete={(loaded) => {
                 setProject(loaded);
+                setRenderStatusMsg(null);
                 setPastCues([]);
                 setFutureCues([]);
                 setDirty(false);
@@ -511,28 +581,30 @@ export const App: React.FC = () => {
               onSaveReview={async () => {
                 await saveReview();
               }}
+              onEditPhrase={(index, text) => {
+                if (!project || saving || rendering) return;
+                const phrases = project.phrases.map((p, i) => i === index ? { ...p, text, edited: true } : p);
+                setProject({ ...project, phrases, latest_export: undefined, scheduler: undefined, coverage: null });
+                setRenderStatusMsg(null);
+                setDirty(true);
+              }}
               onCreateCue={async (at, text) => {
-                if (!project) return;
-                const updated = await api.createCue(project.job, at, text);
-                setProject(updated);
-                setDirty(false);
-                announce("Created cue at playhead.");
+                const ok = await changeCues(p => api.createCue(p.job, at, text, p.revision));
+                if (ok) announce("Created cue at playhead.");
+                return ok;
               }}
               onDeleteCue={async (cueId) => {
-                if (!project) return;
-                const updated = await api.deleteCue(project.job, cueId);
-                setProject(updated);
-                setDirty(false);
-                announce(`Deleted cue #${cueId}.`);
+                if (!window.confirm("Delete this cue and its review? This cannot be undone.")) return;
+                if (await changeCues(p => api.deleteCue(p.job, cueId, p.revision))) announce("Cue deleted.");
               }}
               onRegenerateCue={async (cueId, provider, forceOverwrite) => {
-                if (!project) throw new Error("No project open.");
-                const res = await api.regenerateCue(project.job, cueId, provider, forceOverwrite);
-                if (res.applied) {
-                  setProject(res.project);
-                  setDirty(false);
-                }
-                return res;
+                let result: Awaited<ReturnType<typeof api.regenerateCue>> | undefined;
+                await changeCues(async p => {
+                  result = await api.regenerateCue(p.job, cueId, provider, forceOverwrite, p.revision);
+                  return result.applied ? result.project : null;
+                });
+                if (!result) throw new Error("Regeneration cancelled. Review the error above.");
+                return result;
               }}
               onRenderVideo={handleRender}
               onGoProjects={() => setView("projects")}

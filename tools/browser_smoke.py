@@ -1,5 +1,6 @@
 """End-to-end Playwright verification and visual screenshot capture for LabCue Studio."""
 import argparse
+import json
 import os
 import socket
 import subprocess
@@ -50,6 +51,18 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
         page.wait_for_timeout(800)  # allow waveform + strip fetch
         page.screenshot(path=str(shot_dir / "03-studio-desktop.png"), full_page=False)
 
+        # The studio, including its own scroll container, must fit narrow windows.
+        for width in (320, 390, 768, 1024, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(180)
+            assert page.locator("main").evaluate("el => el.scrollWidth <= el.clientWidth + 1"), width
+            if width < 1024:
+                assert page.locator("video").bounding_box()["width"] >= width - 35
+            if width == 390:
+                page.screenshot(path=str(shot_dir / "12-studio-mobile.png"))
+                page.get_by_role("button", name="Expand navigation sidebar").click()
+                page.get_by_role("button", name="Collapse navigation sidebar").click()
+
         # 3. Play original video briefly
         play_btn = page.get_by_role("button", name="Play video")
         play_btn.click()
@@ -63,7 +76,36 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
         editor.wait_for(timeout=10000)
         editor.fill("The Needs review filter narrows the table to two stations.")
         page.get_by_role("button", name="Approve", exact=True).click()
-        page.get_by_role("button", name="Save Review").click()
+        page.locator("summary").filter(has_text="Instructor Transcript").click()
+        transcript = page.get_by_label("Transcript segment 1", exact=True)
+        transcript.fill("Isolate the entries that need review.")
+        # A structural edit must commit both edits first, then capture new evidence.
+        page.get_by_role("button", name="Add Cue", exact=True).click()
+        page.get_by_placeholder("Optional description", exact=False).fill("A survey table fills the screen.")
+        with page.expect_response(lambda r: r.request.method == "POST" and "/cues?revision=" in r.url) as created:
+            page.get_by_role("button", name="Capture & Create Cue").click()
+        assert created.value.ok, created.value.status
+        project = created.value.json()
+        assert len(project["cues"]) == 4 and project["phrases"][0]["edited"]
+        assert any(c["review_status"] == "approved" and "stations" in c["text"] for c in project["cues"])
+        page.get_by_text("4 total", exact=False).first.wait_for()
+        page.screenshot(path=str(shot_dir / "11-review-transcript.png"))
+
+        # Invalid review must keep the editor open and abort render before submission.
+        starts = []
+        page.on("request", lambda r: starts.append(r.url) if r.url.endswith("/render-async") else None)
+        transcript.fill(" ")
+        with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/review")) as invalid:
+            page.get_by_role("button", name="Generate Video").click()
+        assert invalid.value.status == 422
+        page.get_by_role("alert").filter(has_text="transcript segment").wait_for()
+        page.wait_for_timeout(250)
+        assert not starts and transcript.input_value() == " "
+        errors[:] = [e for e in errors if not ("Failed to load resource" in e and "422" in e)]
+        transcript.fill("Isolate the entries that need review.")
+        with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/review")) as saved:
+            page.get_by_role("button", name="Save Review").click()
+        assert saved.value.ok
         page.wait_for_function("document.querySelector('[role=status]')?.textContent?.includes('Review saved')")
 
         # 5. Preview narration
@@ -85,6 +127,23 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
         page.get_by_role("button", name="View Exports").click()
         page.get_by_role("heading", name="Export Centre", exact=False).wait_for(timeout=10000)
         assert page.locator("a[download]").count() == 8, "Expected 8 export artifacts"
+        assert len(starts) == 1
+        with tempfile.TemporaryDirectory() as tmp:
+            downloaded = set()
+            for link in page.locator("a[download]").all():
+                with page.expect_download() as artifact:
+                    link.click()
+                name = Path(artifact.value.suggested_filename).name
+                dest = Path(tmp) / name
+                artifact.value.save_as(dest)
+                assert dest.stat().st_size > 0, name
+                downloaded.add(name)
+            assert len(downloaded) == 8
+            for name in ("captions.vtt", "captions.srt", "transcript.txt"):
+                assert "Isolate the entries that need review." in (Path(tmp) / name).read_text("utf8")
+            assert (Path(tmp) / "description-track.wav").read_bytes()[:4] == b"RIFF"
+            assert (Path(tmp) / "described.mp4").read_bytes()[4:8] == b"ftyp"
+            assert json.loads((Path(tmp) / "review.json").read_text("utf8"))["transcript"][0]["edited"]
         page.screenshot(path=str(shot_dir / "05-exports.png"), full_page=True)
 
         # 8. Refresh & Reopen from Project Library
@@ -94,6 +153,9 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
         page.screenshot(path=str(shot_dir / "06-projects.png"), full_page=True)
         page.get_by_role("button", name="Open", exact=True).first.click()
         page.get_by_role("heading", name="Cue Inspector").wait_for(timeout=15000)
+
+        page.locator("summary").filter(has_text="Instructor Transcript").click()
+        assert page.get_by_label("Transcript segment 1", exact=True).input_value() == "Isolate the entries that need review."
 
         # 9. Upload a different/sample video in Import view
         if test_upload:
