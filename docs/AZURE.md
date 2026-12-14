@@ -1,20 +1,46 @@
-# Azure configuration and cost control
+# Azure Configuration and Cost Control
 
-Official sources checked December 8, 2026: [Speech pricing](https://azure.microsoft.com/en-us/pricing/details/speech/), [Speech quotas](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-services-quotas-and-limits), [regions](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/regions), [short speech REST](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-speech-to-text-short), [Azure for Students](https://learn.microsoft.com/en-us/azure/education-hub/about-azure-for-students), [Vision migration](https://learn.microsoft.com/en-us/azure/ai-services/computer-vision/migration-options).
+Official Microsoft documentation references:
+- [Azure AI Speech Overview](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/overview)
+- [Text-to-Speech REST & SSML](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/get-started-text-to-speech)
+- [Speech-to-Text REST](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/get-started-speech-to-text)
+- [Microsoft Foundry GPT with Vision](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/gpt-with-vision)
 
-Azure Speech F0 lists five hours of real-time transcription and 500,000 neural TTS characters monthly. LabCue reserves at most 3,600 estimated STT seconds and 50,000 TTS request bytes per month, plus 100 optional OCR requests and 10 explicitly approved Foundry calls. It charges quota reservations before requests (including failed calls), stores cached responses and does not auto-retry. These are local conservative limits, **not guaranteed billing caps**; other tools can use your Azure quota, costs can change, and the application's confirmation is not a remote SKU verification. Confirm the resource in the Azure portal first. Check Cost Management and never upgrade to pay-as-you-go for this project. Do not assume eligibility or unused credits.
+## Safety Guardrails (`cloud_guard.py`)
 
-## Speech
+LabCue keeps all cloud calls **off by default**. Before any remote request leaves the backend:
+1. `LABCUE_CLOUD_CONSENT=yes` must be set in `.env` or environment variables.
+2. Per-provider confirmation (`LABCUE_SPEECH_F0_CONFIRMED=yes`, `LABCUE_VISION_F0_CONFIRMED=yes`, `LABCUE_FOUNDRY_APPROVED=yes`) must be set.
+3. `Guard` reserves conservative monthly units in `data/usage.sqlite3` (`stt`: 3,600s, `tts`: 50,000 bytes, `foundry`: 10 calls, `ocr`: 100 calls) and caches identical responses by SHA-256 request fingerprint.
 
-1. Sign in at portal.azure.com with a verified student subscription (Azure for Students offers $100 credit without a card to eligible students; availability must be checked).
-2. Create or choose a standalone Speech resource only if the pricing tier explicitly reads Free F0. Select a supported region; centralindia supports core speech workloads, but F0 availability is subscription-specific. Stop if F0 is unavailable. Do not create any paid resource.
-3. Copy `.env.example` to `.env`. Set `AZURE_SPEECH_REGION` to the resource region and `AZURE_SPEECH_KEY` to a key, `LABCUE_CLOUD_CONSENT=yes`, `LABCUE_SPEECH_F0_CONFIRMED=yes`. These attestations are manual. Keep secrets on the backend.
-4. Restart. Select Speech recognition and/or narration independently. Azure receives segmented audio or approved text, depending on selection. For live verification, run `python tools/check_azure.py --provider speech --live` using the same environment as the server; this sends the bundled sample audio and a short text. The short-audio REST recognizer may miss words in dense speech; it is not continuous SDK recognition.
+> **Important**: Local quota reservations are client-side guardrails, **not guaranteed Azure billing caps**. Always monitor Azure Cost Management and verify resource SKUs in the Azure Portal.
 
-## Optional Vision and Foundry
+## Step-by-Step Setup
 
-Azure Vision Image Analysis 4.0 Read API uses `2024-02-01`; it is deprecated with retirement scheduled for September 25, 2028. Use local Tesseract by default. Only for an existing verified F0 resource, set `AZURE_VISION_ENDPOINT`, `AZURE_VISION_KEY`, `LABCUE_VISION_F0_CONFIRMED=yes`, and cloud consent. Test explicitly with `python tools/check_azure.py --provider vision --live`. The provider sends before/after JPEG evidence; no API dependency is required offline. Availability and free-tier allowance for your actual account have not been verified.
+### 1. Azure Speech (Free F0 Recommended)
+1. In the Azure Portal, create or open a **Speech** resource on the **Free F0** pricing tier.
+2. Copy `.env.example` to `.env` in the workspace root:
+   ```env
+   LABCUE_CLOUD_CONSENT=yes
+   LABCUE_SPEECH_F0_CONFIRMED=yes
+   AZURE_SPEECH_REGION=eastus
+   AZURE_SPEECH_KEY=your-speech-key
+   ```
+3. Restart LabCue (e.g. `docker compose up --build`), open **AI Services** in the Studio, and click **Verify Live**—or run:
+   ```sh
+   python tools/check_azure.py --provider speech --live
+   ```
+   Supported SSML voices include `en-US-JennyNeural`, `en-US-GuyNeural`, `en-US-AriaNeural`, `en-GB-SoniaNeural`, and `en-IN-NeerjaNeural` with speaking rate control (`0.75x`–`1.50x`).
 
-Foundry vision-capable deployment is **disabled by default**, not a free service. Only after explicit approval of the metered inference and verification of credits/pricing, set `LABCUE_FOUNDRY_APPROVED=yes`, `AZURE_OPENAI_ENDPOINT` (standard HTTPS `.openai.azure.com` endpoint), `AZURE_OPENAI_DEPLOYMENT`, `AZURE_OPENAI_API_KEY`; set cloud consent and use `python tools/check_azure.py --provider foundry --live`. For advanced UI use Speech F0 too. REST v1 chat completions must accept image inputs for the chosen deployment; no automatic deployment. No remote service was verified in this release. Mock transport success is not a live call.
+### 2. Microsoft Foundry Vision (Optional, Metered)
+Foundry vision inference is **disabled by default** and is not assumed free. Only if you have approved credits/allowance and an existing vision-capable deployment (e.g., `gpt-4o` or `gpt-4o-mini`):
+```env
+LABCUE_FOUNDRY_APPROVED=yes
+AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com
+AZURE_OPENAI_DEPLOYMENT=your-vision-deployment
+AZURE_OPENAI_API_KEY=your-api-key
+```
+Both `*.openai.azure.com` and `*.services.ai.azure.com` `/openai/v1/chat/completions` endpoints are supported. Requests are automatically batched into chunks of at most 4 before/after pairs (8 images) to stay within the 10-image-per-request limit.
 
-For the intended zero-personal-expenditure workflow, leave Foundry disabled, use only verified free Speech if available, and keep all other processing local.
+### 3. Azure Vision 4.0 Read (Legacy Optional)
+Azure Vision 4.0 Read (`2024-02-01`) is optional and scheduled for retirement in September 2028; local Tesseract OCR is recommended by default.

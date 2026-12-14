@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 .venv/
 __pycache__/
 *.pyc
@@ -7,6 +9,9 @@ data/
 models/
 *.sqlite3
 *.sqlite3-*
-.env.*
-!.env.example
 benchmark/generated/
+frontend/node_modules/
+frontend/*.tsbuildinfo
+.github/modernize/
+playwright-report/
+test-results/

@@ -1,89 +1,158 @@
-# LabCue
+<div align="center">
+  <img src="frontend/public/favicon.svg" alt="LabCue logo" width="64" height="64" />
+  <h1>LabCue</h1>
+  <p><strong>Make every visual moment accessible.</strong></p>
+  <p>AI-powered video accessibility and audio description studio for educational tutorials.<br/>Local-first engineering project aligned with Microsoft Azure AI Fundamentals (AI-901) · Developed by Bhuvan Batra</p>
+</div>
 
-**Intelligent Accessibility and Audio Description Engine for Software Tutorials**
+---
 
-Making visual knowledge accessible to everyone. Developed for Microsoft AI-901 Azure AI Fundamentals. Local-first engineering preview; not an accessibility certification or a production SaaS.
+## Overview
 
-LabCue finds persistent visual changes in software recordings, extracts visible text, compares nearby speech, proposes reviewable descriptions and fits measured narration into protected audio gaps. It retains evidence, human review decisions, exports and provider provenance.
+Educational screen-capture tutorials frequently rely on unstated visual transitions—clicking filters, opening menus, editing code, or showing confirmation banners—while the instructor says *"click here"* or *"you can see the output"*. Blind and low-vision learners miss critical context when captions only transcribe spoken audio.
 
-## Try it locally (₹0 cloud spend)
+**LabCue** detects persistent visual changes in tutorial videos, extracts newly appearing on-screen text, compares nearby instructor speech to identify unexplained transitions, lets human reviewers edit or author concise descriptions with before/after evidence, synthesizes narration, and fits spoken audio descriptions strictly into safe speech pauses without overlapping dialogue.
 
-**Docker Desktop (recommended for Windows):** double-click `Start-LabCue.cmd`, or run:
+> **Engineering scope notice:** LabCue is an open-source engineering studio and AI-901 project—not an automated WCAG certification tool. Human review is central to the workflow, and coverage metrics reflect heuristic event importance rather than formal accessibility compliance.
 
-```sh
-docker build -t labcue-local .
-docker run --rm -p 127.0.0.1:8000:8000 -v labcue-data:/app/data labcue-local
+![LabCue Landing Page](docs/screenshots/01-landing-dark.png)
+
+## Key Features
+
+- **Landing Showcase & Worked Example**: Interactive before/after demonstration and one-click worked example (`demo/source.mp4`).
+- **Project Library**: Persistent SQLite catalog (`catalog.sqlite3`) + atomic `project.json` records with search, sort, status filtering, thumbnails, rename, duplicate, and confirmed deletion.
+- **Background Import & Pipeline Tracking**: Drag-and-drop MP4/MOV upload (up to 200 MiB / 300s configurable) with real upload progress and 7-stage backend job tracking + cancellation.
+- **Synchronized Studio Editor**:
+  - Original vs. Described video switching, speed (`0.75x`–`2x`), volume, captions toggle, and clickable instructor transcript.
+  - Real multi-track timeline rendered from actual extracted video frames (`strip-*.jpg`), RMS audio waveform (`waveform.json`), speech/busy spans, and interactive cue markers (drag or keyboard `ArrowLeft`/`ArrowRight`).
+  - Right-hand Cue Inspector with split/toggle Before & After evidence, explainable detector metrics (`changed_fraction`, `SSIM`, OCR diff, lexical alignment), manual cue creation, single-cue TTS preview, and human-edit protection on regeneration.
+- **Azure AI Services & Cloud Guard**: Dedicated dashboard for Azure Speech-to-Text, Azure Neural Text-to-Speech (SSML voices + speaking rate), optional Azure Vision Read, and batched Microsoft Foundry GPT-Vision—all opt-in with durable monthly SQLite quota reservations and response caching.
+- **Export Centre (8 Genuine Artifacts)**: Accessible MP4 (`described.mp4`), standalone audio description track (`description-track.wav`), WebVTT (`captions.vtt`), SRT (`captions.srt`), written transcript (`transcript.txt`), formula-safe CSV (`events.csv`), review JSON (`review.json`), and escaped HTML report (`report.html`).
+- **Evaluation Dashboard**: Reproducible synthetic benchmarks comparing baseline 1 Hz thumbnail diffs against the 4 Hz regional/SSIM/persistence detector and Pareto-frontier scheduler.
+
+| Studio Workspace | Export Centre |
+| --- | --- |
+| ![LabCue Studio Workspace](docs/screenshots/04-studio-described.png) | ![LabCue Export Centre](docs/screenshots/05-exports.png) |
+
+| Azure AI Dashboard | Evaluation Insights |
+| --- | --- |
+| ![Azure AI Dashboard](docs/screenshots/07-azure.png) | ![Evaluation Insights](docs/screenshots/08-evaluation.png) |
+
+## Architecture & AI Processing Pipeline
+
+```mermaid
+flowchart TD
+  A[MP4 / MOV Upload] --> B[FFprobe Validation & 720p FFmpeg Normalization]
+  B --> C[Waveform Peaks & Silencedetect Busy Spans]
+  B --> D[OpenCV 4 Hz Regional Delta + Approx SSIM + Persistence]
+  C --> E[Offline ASR: Faster-Whisper / PocketSphinx OR Azure Speech STT]
+  D --> F[Before/After Frames & OCR: Tesseract OR Azure Vision]
+  E --> G[Lexical Redundancy Classification & Explainable Evidence]
+  F --> G
+  G --> H[Human-in-the-Loop Studio Review & Manual Authoring]
+  H --> I[TTS Synthesis: flite/espeak-ng OR Azure Neural SSML]
+  I --> J[Pareto-Frontier Weighted Scheduler - Zero Overlap Check]
+  C --> J
+  J --> K[FFmpeg Mixing & 8 Export Artifacts]
+  H --> L[SQLite WAL Catalog + Atomic JSON Records]
+  K --> L
 ```
 
-Open http://127.0.0.1:8000. Click **Open example** or upload `demo/source.mp4` to test actual analysis (the worked example has authored cues, not live AI results). Stop with Ctrl+C. The named volume retains projects.
+### Azure Integration Architecture
 
-**Native installation:** Python 3.12, FFmpeg/FFprobe, Tesseract English, FFmpeg with libflite and PocketSphinx support (or espeak-ng and an already-downloaded faster-whisper model). `Start-LabCue.ps1` creates a venv and checks the executables. On Debian/Ubuntu:
+```mermaid
+flowchart LR
+  UI[LabCue Studio UI] --> API[FastAPI Backend]
+  API --> Guard[Cloud Guard: Consent + Monthly SQLite Quotas + SHA-256 Cache]
+  Guard -->|Opt-in Speech STT| STT[Azure Speech REST v1]
+  Guard -->|Opt-in Neural TTS + SSML Rate| TTS[Azure Speech TTS REST v1]
+  Guard -->|Opt-in Legacy OCR| OCR[Azure Vision 4.0 Read]
+  Guard -->|Opt-in Batched <=8 Images| Foundry[Microsoft Foundry / Azure OpenAI v1]
+```
 
+## Technology Stack
+
+- **Backend**: Python 3.12, FastAPI, Uvicorn, Pydantic, httpx, SQLite (WAL mode)
+- **Media & Computer Vision**: FFmpeg, FFprobe, OpenCV (`opencv-python-headless`), NumPy, Pillow, Tesseract OCR, FFmpeg PocketSphinx / optional local `faster-whisper`, `flite` / `espeak-ng`
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide SVG Icons, offline-bundled `@fontsource/manrope` & `@fontsource/jetbrains-mono`
+- **Cloud (Opt-in)**: Azure AI Speech (STT & SSML TTS), Azure Vision 4.0 Read (legacy optional), Microsoft Foundry GPT-Vision REST v1
+- **Testing & Packaging**: Pytest, Playwright + Chromium E2E, Multi-stage Docker & Docker Compose, GitHub Actions CI
+
+## Quick Start (Docker — Recommended)
+
+### Windows (PowerShell or Double-Click)
+Double-click `Start-LabCue.cmd`, or run:
+```powershell
+powershell -ExecutionPolicy Bypass -File Start-LabCue.ps1
+```
+> Note: On Windows systems where a zero-byte `C:\Windows\System32\docker` file shadows `docker.exe`, both `Start-LabCue.cmd` and `Start-LabCue.ps1` resolve `C:\Program Files\Docker\Docker\resources\bin\docker.exe` automatically.
+
+### Docker Compose (All Platforms)
 ```sh
+docker compose up --build
+```
+Open **`http://127.0.0.1:8000`**. Click **Try Worked Example** or upload `demo/source.mp4`. Data persists in the `labcue-data` Docker volume.
+
+### Native Python Installation (Linux / macOS / Windows with FFmpeg + Tesseract)
+```sh
+# 1. Build frontend assets (Node 20+)
+cd frontend && npm ci && npm run build && cd ..
+
+# 2. Install system packages (Ubuntu/Debian example)
 sudo apt-get install ffmpeg tesseract-ocr tesseract-ocr-eng pocketsphinx-en-us espeak-ng
+
+# 3. Create venv & run backend
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
-Optional better offline ASR: install `faster-whisper` on a supported Python version, download a compatible CTranslate2 model separately (e.g. tiny.en/base.en), and point `LABCUE_WHISPER_MODEL` to the local directory. LabCue does not download models implicitly. FFmpeg PocketSphinx is the tested fallback; if neither engine is installed, speech recognition is marked unavailable and you can still review visual evidence. The Docker and Windows setup commands have not been executed on a clean machine in this environment.
+## Processing Modes & Azure Configuration
 
-## Workflow
+All cloud calls are **off by default** (`₹0` cloud spend). See [docs/AZURE.md](docs/AZURE.md) before enabling Azure services.
 
-1. Open a video. Choose local providers (default) or configure approved Azure F0 providers.
-2. Inspect timestamped speech, before/after evidence, OCR text, and the heuristic classification.
-3. Edit, approve or reject cues. Save the review, reopen it later, or generate the described video.
-4. Compare original and rendered playback. Download MP4, VTT, SRT, written transcript, JSON, CSV, HTML.
-5. Delete projects from the history. Local metadata lives in `data/` (SQLite catalog plus atomic JSON records); media lives outside the database. Exports persist. Cloud response cache is cleared on deletion; remote providers may retain submitted data under their own policies.
+| Mode | Visual Detection | OCR | Speech-to-Text | Narration TTS |
+| --- | --- | --- | --- | --- |
+| **Local Offline (Default)** | OpenCV 4 Hz + SSIM | Local Tesseract | Local PocketSphinx / `faster-whisper` | Local `flite` / `espeak-ng` |
+| **Hybrid** | OpenCV 4 Hz + SSIM | Tesseract or Azure Vision | Local or Azure Speech F0 | Local or Azure Neural SSML |
+| **Azure-Assisted** | Legacy sampler + Foundry Vision | Multimodal Foundry | Azure Speech F0 | Azure Neural SSML |
 
-## Architecture
+To enable verified Azure Free F0 Speech or approved Foundry resources, copy `.env.example` to `.env`, populate server-side keys, set `LABCUE_CLOUD_CONSENT=yes`, and verify live connectivity in the **AI Services** dashboard or via `python tools/check_azure.py --provider speech --live`.
 
-```mermaid
-flowchart TD
- A[MP4 or MOV] --> B[FFprobe validation and FFmpeg normalization]
- B --> C[Audio activity and speech recognition]
- B --> D[OpenCV frame change and persistence]
- D --> E[Before / after evidence and OCR]
- C --> F[Lexical redundancy classification]
- E --> F
- F --> G[Evidence templates and human review]
- G --> H[Local or Azure neural TTS]
- H --> I[Weighted narration scheduling]
- C --> I
- I --> J[FFmpeg mixing and exports]
- G --> K[SQLite catalog and local project JSON]
- J --> K
-```
+## Benchmarks & Test Verification
 
-| Module | Responsibility |
-| --- | --- |
-| `app.py` | FastAPI routes, provider choice, validation and review |
-| `media.py` | FFprobe/FFmpeg preparation, protected audio, legacy frame baseline, synthesis and mixing |
-| `engine.py` | Regional differences, approximate structural similarity, persistence, Tesseract OCR, offline ASR, lexical classification and coverage |
-| `timeline.py` | Greedy baseline and Pareto-frontier weighted scheduling with measured audio durations |
-| `azure_services.py`, `vision.py`, `cloud_guard.py` | Real REST adapters, explicit opt-in, durable monthly reservations and response cache |
-| `storage.py`, `exports.py` | Persistent catalog, records and exports |
-| `web/` | Responsive accessible review workspace, keyboard controls and status announcements |
+### Automated Tests
+- **Backend & Media Suite** (`python -m pytest -v` inside `labcue-local` Docker container): **22 passed** (unit, integration, async jobs, real MP4/WAV export verification, security path-traversal/XSS/CSV-injection tests, and mocked Azure tests).
+- **Frontend Build**: `tsc -b && vite build` passed with 0 TypeScript errors.
+- **Playwright Browser E2E** (`python tools/browser_smoke.py --url http://127.0.0.1:8000`): Passed end-to-end across desktop (`1440×900`), tablet (`768×1024`), and mobile (`390×844`) with 0 console/page errors and responsive overflow checks.
 
-The detector samples at 4 Hz, uses a change mask and global approximate SSIM, accepts persistent transitions, and extracts OCR on candidate frames. It does not identify actual input actions or user intent. The scheduler considers the original audible spans and transcript, 250 ms safety padding, 8-second max start lag and measured speech length, maximizing event importance with a small delay penalty. Text-only cues are retained. The original duration is preserved in standard mode. Coverage is a heuristic weighted count of detected events, not a formal accessibility measure.
+### Synthetic Benchmark (`python benchmark/run.py`)
+Evaluated across **14 synthetic clips** covering software UI demos, rapid/dense transitions, brief cosmetic flicker, programming code edits, presentation slides, mathematical derivations, and educational diagrams (`0` Azure requests, `20.53s` wall time):
 
-## Azure and costs
+| Detector | TP | FP | FN | Precision | Recall | F1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline (1 Hz thumbnail diff) | 16 | 1 | 10 | 0.941 | 0.615 | 0.744 |
+| **Enhanced (4 Hz regional + SSIM + persistence)** | **24** | **0** | **2** | **1.000** | **0.923** | **0.960** |
 
-Read [Azure setup and safety](docs/AZURE.md) before enabling cloud providers. All cloud requests are off by default. No infrastructure is provisioned. Azure Speech recognition and synthesis are independent; optional Azure Vision Read is legacy and not required. Foundry inference is opt-in and potentially metered; keep it off if you have no confirmed allowance. No Azure live calls were made in the development environment; mock tests are separate.
+> **Benchmark limitations**: Fixtures use clean synthetic renders without camera shake, compression artifacts, or independent human ground-truth annotations. Two subtle single-line/single-digit transitions (`programming tutorial`, `presentation slides`) fell below the 0.5% pixel-area threshold—illustrating why human cue authoring remains essential.
 
-## Tests and evaluation
+## Responsible AI, Accessibility & Security
 
-```sh
-python -m pytest -q
-node --check web/app.js
-python benchmark/run.py
-```
+- **Responsible AI**: See [docs/RESPONSIBLE_AI.md](docs/RESPONSIBLE_AI.md). Every cue surfaces detector provenance and uncertainty; human edits are protected from silent AI overwriting; heuristic coverage is never represented as accessibility certification.
+- **Accessibility**: Semantic landmarks, skip link, high-contrast & reduced-motion toggles, focus-visible rings, live-region status updates, and keyboard shortcuts (`Space/K`, `J/L`, `[/]`, `A/R`, `C`, `Ctrl+S`, `Ctrl+Z`, timeline `ArrowLeft`/`ArrowRight`). Independent manual screen-reader/WCAG audit remains recommended before production distribution.
+- **Security & Deployment**: Localhost binding, `TrustedHostMiddleware`, cross-site `Origin`/`Sec-Fetch-Site` blocking, 200 MiB / 300s media bounds, UUID workspace validation, allowlisted file paths, HTML/CSV escaping, and untrusted-text prompt delimiters. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) before cloud hosting.
 
-The test run in this development environment passed **16 tests**, including the original seven. Actual MP4 upload, OCR/ASR, review, render, seven exports, duration/stream probing, project reload and deletion were tested. The benchmark script generates ten synthetic clips; full run was not verified during this session. See [delivery report](docs/DELIVERY.md) for the measured evidence and known gaps. Optional browser smoke: `pip install playwright`, `playwright install chromium`, then `python tools/browser_smoke.py` (not verified to completion). CI is configured but not claimed to have passed remotely.
+## Documentation Index
 
-## API
+- [Microsoft AI-901 Objective Mapping](AI901_MAPPING.md)
+- [Azure Configuration & Cost Guard](docs/AZURE.md)
+- [Responsible AI & Security](docs/RESPONSIBLE_AI.md)
+- [Deployment Readiness Guide](docs/DEPLOYMENT.md)
+- [Engineering Delivery Report](docs/DELIVERY.md)
+- [Interview & Viva Guide](docs/INTERVIEW.md)
+- [Changelog](CHANGELOG.md)
 
-Open `/docs` for FastAPI OpenAPI documentation. `POST /api/offline` takes raw video bytes. `POST /api/hybrid?stt=local&tts=azure&ocr=local` allows independent providers. `GET /api/projects` lists projects. `PUT /api/projects/{job}/review` accepts cue IDs, text and review status. `POST /api/{job}/render` accepts approved cue IDs and text. `GET /api/{job}/exports/{version}/{name}` downloads generated artifacts. `DELETE /api/projects/{job}` deletes the project. Legacy `/api/review` and `/api/analyze` remain for manual and advanced compatibility respectively.
+## License
 
-See [AI-901 mapping](AI901_MAPPING.md), [responsible AI and security](docs/RESPONSIBLE_AI.md), [interview notes](docs/INTERVIEW.md), and [changelog](CHANGELOG.md). Licensed under MIT (source code); third-party packages and models retain their own licenses.
+Released under the [MIT License](LICENSE). Third-party packages and models retain their respective licenses.

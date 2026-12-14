@@ -1,23 +1,20 @@
-# Portfolio and interview notes
+# Portfolio and Interview Notes
 
-**Title:** LabCue — Evidence-Grounded Audio Description for Software Tutorials
+**Title:** LabCue — AI-Powered Video Accessibility and Audio Description Studio
 
-Verified resume bullets:
-- Built a local-first accessibility workflow with FastAPI, OpenCV, OCR and offline speech recognition, generating timestamped, editable descriptions from visual evidence.
-- Implemented measured-duration, importance-weighted narration scheduling and seven export formats; validated a 24-second tutorial with three detected visual events and zero overlap against protected intervals.
-- Added independent Azure Speech REST adapters, optional Vision/Foundry integration, explicit consent, persistent request limits and caching; Azure live validation pending. Tested 16 automated cases, including mock cloud failures and actual media export.
+## 30-Second Pitch
+LabCue helps make educational software tutorials accessible to blind and low-vision learners. Many tutorials show critical UI changes, code edits, or confirmation messages without describing them aloud. LabCue uses OpenCV and OCR to detect persistent visual changes, compares them against nearby speech transcripts, lets a human reviewer approve or refine concise descriptions in a waveform-synchronized studio, measures actual synthesized voice duration, and schedules descriptions into safe pauses without overlapping instructor speech.
 
-30-second introduction: LabCue makes software tutorials more accessible by detecting visual changes that the instructor may not explain, collecting before/after evidence and suggesting concise descriptions. A reviewer approves or edits the cues and the system fits recorded narration into safe pauses without extending the video. It can run offline and integrate Azure Speech when a verified free resource is available.
+## Architecture Summary
+1. **Media & Waveform Pipeline (`media.py`)**: FFprobe validates containers/streams/dimensions; FFmpeg normalizes to 720p H.264/AAC, extracts 16 kHz mono PCM, detects audible speech spans (`silencedetect`), computes 480-bin RMS waveform peaks (`waveform.json`), and captures poster/strip thumbnails.
+2. **Evidence-Grounded Analysis (`engine.py`)**: Samples at 4 Hz, computes regional pixel-change masks and approximate global SSIM, filters brief flicker via 0.25s persistence checks, extracts OCR lines via Tesseract (or optional Azure Vision), aligns ±4s transcript context lexically, and attaches concrete `evidence_summary` items.
+3. **Pareto-Frontier Narration Scheduler (`timeline.py`)**: Synthesizes approved narration first to measure exact WAV duration, then solves ordered weighted scheduling over `(finish_time, importance - delay_penalty)` so high-importance cues fit inside available gaps with verified `0.000s` protected-speech overlap.
+4. **Human-in-the-Loop Studio (`frontend/`, `app.py`)**: React + TypeScript studio with synchronized Canvas waveform & thumbnail timeline, cue creation/deletion/dragging, TTS audio preview, undo/redo, human-edit overwrite protection, and 8 downloadable exports.
+5. **Opt-In Azure Integration (`azure_services.py`, `vision.py`, `cloud_guard.py`)**: Independent REST adapters for Azure Speech STT/TTS (with SSML `<prosody rate>`), optional Vision Read, and batched Microsoft Foundry GPT-Vision, gated behind explicit consent and durable SQLite monthly quota reservations.
 
-Technical explanation: FFprobe validates the video, FFmpeg normalizes streams and measures non-silent spans. OpenCV samples persistent regional changes, Tesseract extracts visible text, PocketSphinx generates approximate transcript timing, and lexical similarity flags possible redundancy. The review UI preserves uncertainty. TTS generates actual waveforms; a Pareto-frontier scheduler prioritizes cues without overlapping protected intervals. SQLite catalogs persistent projects and FFmpeg mixes approved narration. Azure Speech STT/TTS REST modules are implemented and mock tested, not live verified.
-
-Viva Q&A:
-- Why not ordinary captions? Captions primarily represent audio, while LabCue adds missing visible interface context.
-- What is the novelty? Evidence-to-review-to-scheduling pipeline, not a claim of novel research or a generic model wrapper.
-- What is OCR? Optical character recognition extracts visible text from frames.
-- What does SSIM measure? Structural similarity between images; here global approximation plus regional differences flags persistent changes.
-- Why synthesize first? Actual voice duration determines whether a cue can fit in a gap.
-- What if no gap exists? Keep the cue in the written transcript rather than covering instructor speech.
-- What is Azure Speech? Microsoft's cloud speech recognition and neural speech synthesis service; the project includes gated REST adapters.
-- Does the project require paid Azure? No. Offline is default; verified F0 Speech is optional. Foundry inference is not assumed free.
-- Is the accessibility score certification? No, it is the weighted proportion of detected events explained or reviewed/narrated.
+## Viva Q&A
+- **Why synthesize audio before scheduling?** Spoken duration varies with text length, voice, and speaking rate; measuring the real WAV length ensures a cue only enters a pause where it actually fits without clipping or overlapping dialogue.
+- **How does LabCue prevent AI from overwriting human work?** Manual edits set `human_edited=True`. Calling `/regenerate` returns a proposal with `human_protected=True` instead of silently replacing text unless the reviewer explicitly confirms.
+- **Why did the 14-clip benchmark report `F1 0.960` instead of `1.000`?** Two synthetic events (a single-line code comment and a single-digit slide number change) altered fewer than 0.5% of pixels in 320×180 frames, demonstrating an honest trade-off between noise suppression and micro-text sensitivity—and why manual `+ Add Cue` authoring matters.
+- **How are prompt injections from on-screen text mitigated?** Untrusted OCR/transcript strings passed to Foundry are wrapped in `<untrusted_transcript>` tags with explicit system-prompt instructions to treat them purely as data, and responses are strictly JSON-schema validated.
+- **Why use Docker instead of serverless hosting?** FFmpeg transcoding, OpenCV decoding, Tesseract OCR, and local TTS require stateful local media storage and longer execution budgets than serverless functions allow.

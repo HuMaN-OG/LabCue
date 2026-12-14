@@ -1,24 +1,179 @@
-"""Optional browser smoke: pip install playwright; install Chromium first."""
-import sys,tempfile,os,subprocess,time,socket
+"""End-to-end Playwright verification and visual screenshot capture for LabCue Studio."""
+import argparse
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-ROOT=Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory() as td:
-    with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-    server=subprocess.Popen([sys.executable,'-m','uvicorn','app:app','--host','127.0.0.1','--port',str(port)],cwd=ROOT,env={**os.environ,'LABCUE_DATA_DIR':td,'LABCUE_CLOUD_CONSENT':'no'},stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    try:
-        with sync_playwright() as p:
-            browser=p.chromium.launch(executable_path=os.getenv('LABCUE_CHROMIUM') or None,headless=True,args=['--no-sandbox']);page=browser.new_page(viewport={'width':1440,'height':900});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
-            for _ in range(30):
-                try:page.goto(f'http://127.0.0.1:{port}',timeout=2000);break
-                except Exception:time.sleep(.3)
-            page.get_by_role('button',name='Open a video').click();page.locator('#file').set_input_files(str(ROOT/'demo/source.mp4'));page.get_by_role('button',name='Analyze tutorial').click();page.locator('.cue').first.wait_for(timeout=60000)
-            assert page.locator('.cue').count()==3
-            page.locator('.cue').first.get_by_role('checkbox').check();page.get_by_role('button',name='Save review').click();page.wait_for_function("document.querySelector('#status').textContent==='Review saved.'")
-            page.get_by_role('button',name='Generate described video').click();page.get_by_role('link',name='Described MP4').wait_for(timeout=60000)
-            assert not errors,errors
-            page.screenshot(path=str(ROOT/'docs/workspace.png'),full_page=True)
-            page.reload();page.locator('#history option').nth(1).wait_for(state='attached');page.locator('#history').select_option(index=1);page.get_by_role('button',name='Open',exact=True).click();page.get_by_role('link',name='Described MP4').wait_for(timeout=10000)
-            page.get_by_role('button',name='Original').focus();page.keyboard.press('Enter');assert page.get_by_role('button',name='Original').get_attribute('aria-pressed')=='true'
-            assert not errors,errors;browser.close();print('Browser smoke passed: upload, review, export, reload/reopen, keyboard playback.')
-    finally:server.terminate();server.wait(timeout=10)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
+    shot_dir.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            executable_path=os.getenv("LABCUE_CHROMIUM") or None,
+            headless=True,
+            args=["--no-sandbox"],
+        )
+        context = browser.new_context(viewport={"width": 1440, "height": 900})
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+        page.on(
+            "console",
+            lambda m: errors.append(f"console.{m.type}: {m.text}") if m.type == "error" else None,
+        )
+
+        # 1. Landing Page (Desktop Dark + Light)
+        page.goto(base_url, wait_until="networkidle")
+        page.get_by_role("heading", name="Make every visual moment accessible.").wait_for(timeout=15000)
+        page.screenshot(path=str(shot_dir / "01-landing-dark.png"), full_page=True)
+
+        # Check horizontal overflow on desktop landing
+        overflow = page.evaluate("document.documentElement.scrollWidth > window.innerWidth")
+        assert not overflow, "Horizontal overflow on desktop landing"
+
+        # Toggle Light Theme briefly for screenshot then back to Dark
+        page.get_by_role("button", name="Switch to light theme").click()
+        page.wait_for_timeout(150)
+        page.screenshot(path=str(shot_dir / "02-landing-light.png"), full_page=True)
+        page.get_by_role("button", name="Switch to dark theme").click()
+
+        # 2. Try Demo -> Studio
+        page.get_by_role("button", name="Try Worked Example").click()
+        page.get_by_role("heading", name="Cue Inspector").wait_for(timeout=20000)
+        page.wait_for_timeout(800)  # allow waveform + strip fetch
+        page.screenshot(path=str(shot_dir / "03-studio-desktop.png"), full_page=False)
+
+        # 3. Play original video briefly
+        play_btn = page.get_by_role("button", name="Play video")
+        play_btn.click()
+        page.wait_for_timeout(500)
+        pause_btn = page.get_by_role("button", name="Pause video")
+        if pause_btn.count():
+            pause_btn.click()
+
+        # 4. Select cue, edit description, approve, save review
+        editor = page.locator("#cue-desc-editor")
+        editor.wait_for(timeout=10000)
+        editor.fill("The Needs review filter narrows the table to two stations.")
+        page.get_by_role("button", name="Approve", exact=True).click()
+        page.get_by_role("button", name="Save Review").click()
+        page.wait_for_function("document.querySelector('[role=status]')?.textContent?.includes('Review saved')")
+
+        # 5. Preview narration
+        page.get_by_role("button", name="Preview", exact=True).click()
+        page.wait_for_function("document.querySelector('[role=status]')?.textContent?.includes('Preview ready')", timeout=30000)
+
+        # 6. Generate described video
+        page.get_by_role("button", name="Generate Video").click()
+        page.get_by_role("button", name="With Descriptions").wait_for(state="visible", timeout=60000)
+        page.wait_for_function(
+            "document.querySelector('[role=status]')?.textContent?.includes('Described video export ready')",
+            timeout=60000,
+        )
+        page.get_by_role("button", name="With Descriptions").click()
+        page.wait_for_timeout(400)
+        page.screenshot(path=str(shot_dir / "04-studio-described.png"), full_page=False)
+
+        # 7. Export Centre
+        page.get_by_role("button", name="View Exports").click()
+        page.get_by_role("heading", name="Export Centre", exact=False).wait_for(timeout=10000)
+        assert page.locator("a[download]").count() == 8, "Expected 8 export artifacts"
+        page.screenshot(path=str(shot_dir / "05-exports.png"), full_page=True)
+
+        # 8. Refresh & Reopen from Project Library
+        page.reload(wait_until="networkidle")
+        page.get_by_role("button", name="Launch Studio").first.click()
+        page.get_by_role("heading", name="Project Library").wait_for(timeout=10000)
+        page.screenshot(path=str(shot_dir / "06-projects.png"), full_page=True)
+        page.get_by_role("button", name="Open", exact=True).first.click()
+        page.get_by_role("heading", name="Cue Inspector").wait_for(timeout=15000)
+
+        # 9. Upload a different/sample video in Import view
+        if test_upload:
+            page.get_by_role("button", name="Import Video").click()
+            page.get_by_role("heading", name="Import & Analyze Video").wait_for(timeout=10000)
+            page.locator("input[type='file']").set_input_files(str(ROOT / "demo/source.mp4"))
+            page.get_by_role("button", name="Start Analysis").click()
+            page.get_by_role("heading", name="Cue Inspector").wait_for(timeout=60000)
+
+        # 10. Azure Dashboard, Evaluation, Settings
+        page.get_by_role("button", name="AI Services").click()
+        page.get_by_role("heading", name="Azure AI Services", exact=False).wait_for(timeout=10000)
+        page.screenshot(path=str(shot_dir / "07-azure.png"), full_page=True)
+
+        page.get_by_role("button", name="Evaluation").click()
+        page.get_by_role("heading", name="Evaluation & Engineering Insights").wait_for(timeout=10000)
+        page.screenshot(path=str(shot_dir / "08-evaluation.png"), full_page=True)
+
+        page.get_by_role("button", name="Settings").click()
+        page.get_by_role("heading", name="Settings & Accessibility").wait_for(timeout=10000)
+
+        # 11. Tablet & Mobile responsive checks
+        page.set_viewport_size({"width": 768, "height": 1024})
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_timeout(250)
+        assert not page.evaluate("document.documentElement.scrollWidth > window.innerWidth"), "Overflow at 768px"
+        page.screenshot(path=str(shot_dir / "09-landing-tablet.png"), full_page=True)
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_timeout(250)
+        assert not page.evaluate("document.documentElement.scrollWidth > window.innerWidth"), "Overflow at 390px"
+        page.screenshot(path=str(shot_dir / "10-landing-mobile.png"), full_page=True)
+
+        # Basic accessibility checks: landmark regions, alt text, button accessible names
+        a11y = page.evaluate(
+            """() => {
+                const imgsMissingAlt = [...document.querySelectorAll('img')].filter(i => !i.hasAttribute('alt')).length;
+                const btnsNoName = [...document.querySelectorAll('button')].filter(b => !b.innerText.trim() && !b.getAttribute('aria-label')).length;
+                const h1Count = document.querySelectorAll('h1').length;
+                return { imgsMissingAlt, btnsNoName, h1Count };
+            }"""
+        )
+        assert a11y["imgsMissingAlt"] == 0, f"Images missing alt: {a11y}"
+        assert a11y["btnsNoName"] == 0, f"Buttons missing accessible name: {a11y}"
+        assert a11y["h1Count"] == 1, f"Expected 1 h1, got {a11y}"
+
+        assert not errors, f"Console/page errors detected: {errors}"
+        browser.close()
+        print(f"Browser E2E & visual checks passed cleanly. Screenshots saved in {shot_dir}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", default="")
+    parser.add_argument("--screenshots", default=str(ROOT / "docs/screenshots"))
+    parser.add_argument("--skip-upload", action="store_true")
+    args = parser.parse_args()
+
+    if args.url:
+        run_smoke(args.url, Path(args.screenshots), test_upload=not args.skip_upload)
+    else:
+        with tempfile.TemporaryDirectory() as td:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            server = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+                cwd=ROOT,
+                env={**os.environ, "LABCUE_DATA_DIR": td, "LABCUE_CLOUD_CONSENT": "no"},
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                for _ in range(40):
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=1):
+                            break
+                    except OSError:
+                        time.sleep(0.25)
+                run_smoke(f"http://127.0.0.1:{port}", Path(args.screenshots), test_upload=not args.skip_upload)
+            finally:
+                server.terminate()
+                server.wait(timeout=10)

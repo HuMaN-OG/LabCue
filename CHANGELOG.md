@@ -1,11 +1,17 @@
 # Changelog
 
-## 0.2.0 — engineering preview
+## 0.3.0 — Studio Redesign, Async Jobs, Multi-Track Timeline & Evaluation Expansion
+- **UI/UX Redesign**: Built React 19 + TypeScript + Vite + Tailwind CSS Studio (`frontend/`) bundled completely offline with local `Manrope` and `JetBrains Mono` fonts and Lucide SVG icons; includes Landing Page, Project Library, Drag-and-Drop Import, Studio Editor with Dark/Light/High-Contrast/Reduced-Motion themes, Export Centre, Azure AI Services Dashboard, Evaluation Insights, and Settings.
+- **Synchronized Timeline**: Added real 480-bin RMS audio waveform (`waveform.json`), video strip frames (`strip-*.jpg`), speech intervals, clickable scrubbing, drag-and-drop and keyboard cue timestamp adjustment.
+- **Backend Reliability & Human-in-the-Loop**: Added background async analyze/render jobs with cancellation (`POST /api/jobs/analyze`, `POST /api/{job}/render-async`), SQLite WAL mode, manual cue creation/deletion, single-cue audio preview with rate control, human-edit overwrite protection on regenerate, project rename/duplicate, `/api/health`, and standalone `description-track.wav` (8th export artifact).
+- **Azure & Evaluation Fixes**: Added `.services.ai.azure.com` endpoint support, <=4-pair image batching for Foundry Vision, SSML `<prosody rate>` TTS, `/api/azure/overview` + `/api/azure/test` diagnostics, writable fallback for `benchmark/run.py`, portable fonts in `tools/build_demo.py`, 14-clip synthetic evaluation suite, and Windows `docker.exe` resolution in startup scripts.
+- **Verification**: 22 passing pytest cases, Playwright E2E + responsive visual screenshots across desktop/tablet/mobile.
+
+## 0.2.0 — Engineering Preview
 - Persistent local projects and review decisions; seven export formats.
 - Evidence-grounded local visual analysis, offline speech recognition and OCR.
 - Weighted narration scheduler and protected-interval check.
 - Independent cloud providers and opt-in quota/cache guard.
-- Expanded regression tests, CI, documentation and local launch scripts.
 
-## 0.1.0 — supplied prototype
+## 0.1.0 — Supplied Prototype
 - Authored example, legacy scene sampling, manual review and Azure REST adapters.

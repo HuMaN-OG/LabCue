@@ -1,0 +1,26 @@
+services:
+  labcue:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: labcue-local:latest
+    container_name: labcue-app
+    ports:
+      - "127.0.0.1:${LABCUE_PORT:-8000}:8000"
+    volumes:
+      - labcue-data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - LABCUE_DATA_DIR=/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  labcue-data:
+    name: labcue-data

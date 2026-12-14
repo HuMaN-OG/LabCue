@@ -1,10 +1,9 @@
 """Generate the original, synthetic teaching clip and hand-authored example cues."""
-
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
-
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,7 +12,22 @@ import media
 
 DEMO = ROOT / "demo"
 DURATION = 24
-FONTS = Path("/usr/share/fonts/truetype/dejavu")
+
+
+def _load_font(size=18, bold=False):
+    candidates = [
+        f"/usr/share/fonts/truetype/dejavu/{'DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf'}",
+        f"C:/Windows/Fonts/{'segoeuib.ttf' if bold else 'segoeui.ttf'}",
+        f"C:/Windows/Fonts/{'arialbd.ttf' if bold else 'arial.ttf'}",
+        f"/System/Library/Fonts/Supplemental/{'Arial Bold.ttf' if bold else 'Arial.ttf'}",
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except OSError:
+                continue
+    return ImageFont.load_default()
 
 
 def paint(state):
@@ -21,15 +35,11 @@ def paint(state):
     d = ImageDraw.Draw(im)
 
     def write(x, y, txt, size=18, color="#193d39", bold=False):
-        font = ImageFont.truetype(
-            str(FONTS / ("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf")), size
-        )
+        font = _load_font(size, bold)
         d.text((x, y), txt, font=font, fill=color)
 
     def box(x, y, w, h, fill, r=9, outline=None):
-        d.rounded_rectangle(
-            (x, y, x + w, y + h), r, fill=fill, outline=outline, width=2
-        )
+        d.rounded_rectangle((x, y, x + w, y + h), r, fill=fill, outline=outline, width=2)
 
     d.rectangle((0, 0, 1024, 54), fill="#183a37")
     write(28, 14, "Fieldbook", 19, "#ffffff", True)
@@ -56,14 +66,7 @@ def paint(state):
         y = 310 + i * 50
         write(62, y + 7, station)
         write(395, y + 7, reading)
-        box(
-            699,
-            y + 3,
-            153,
-            33,
-            "#fae5b9" if review == "Needs review" else "#d8efe5",
-            14,
-        )
+        box(699, y + 3, 153, 33, "#fae5b9" if review == "Needs review" else "#d8efe5", 14)
         write(711, y + 10, review, 14)
         d.line((58, y + 46, 961, y + 46), fill="#dce6df")
     if state == 2:
@@ -87,16 +90,7 @@ if __name__ == "__main__":
         marks = [0, 4, 11, 19, 24]
         ffargs = []
         for i in range(4):
-            ffargs += [
-                "-loop",
-                "1",
-                "-framerate",
-                "12",
-                "-t",
-                str(marks[i + 1] - marks[i]),
-                "-i",
-                work / f"s{i}.png",
-            ]
+            ffargs += ["-loop", "1", "-framerate", "12", "-t", str(marks[i + 1] - marks[i]), "-i", work / f"s{i}.png"]
         speech = []
         phrases = []
         for i, (at, txt) in enumerate(
@@ -108,15 +102,9 @@ if __name__ == "__main__":
         ):
             path = work / f"line{i}.wav"
             media.local_voice(txt, path, "rms")
-            phrases.append(
-                {
-                    "start": at,
-                    "end": round(at + media.voice_length(path), 3),
-                    "text": txt,
-                }
-            )
+            phrases.append({"start": at, "end": round(at + media.voice_length(path), 3), "text": txt})
             ffargs += ["-i", path]
-            speech.append(f"[{i + 4}:a]adelay={round(at * 1000)}:all=1[a{i}]")
+            speech.append(f"[{i+4}:a]adelay={round(at*1000)}:all=1[a{i}]")
         filters = [
             "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0[v]",
             *speech,
@@ -159,23 +147,7 @@ if __name__ == "__main__":
                 paint(n).save(DEMO / name, quality=87)
                 cue[label] = name
             cues.append(cue)
-        record = {
-            "title": "Export a filtered survey table",
-            "duration": DURATION,
-            "mode": "sample",
-            "phrases": phrases,
-            "busy": [],
-            "cues": cues,
-        }
-        media.ff(
-            "-i",
-            DEMO / "source.mp4",
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            work / "audio.wav",
-        )
+        record = {"title": "Export a filtered survey table", "duration": DURATION, "mode": "sample", "phrases": phrases, "busy": [], "cues": cues}
+        media.ff("-i", DEMO / "source.mp4", "-vn", "-ac", "1", "-ar", "16000", work / "audio.wav")
         record["busy"] = media.audible_spans(work / "audio.wav", DURATION)
         (DEMO / "project.json").write_text(json.dumps(record, indent=2))
