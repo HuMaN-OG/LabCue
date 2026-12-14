@@ -1,0 +1,49 @@
+name: LabCue CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-and-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build and typecheck frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install media and OCR dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg tesseract-ocr tesseract-ocr-eng pocketsphinx-en-us espeak-ng
+      - name: Install Python test dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run unit, integration, media, and security tests
+        run: python -m pytest -q
+      - name: Verify Playwright browser smoke workflow
+        run: |
+          pip install playwright
+          python -m playwright install chromium
+          python tools/browser_smoke.py --skip-upload --screenshots /tmp/labcue-shots
+      - name: Secret hygiene check
+        run: |
+          if git ls-files | grep -E '(^\.env$|^\.env\..*)' | grep -v '\.env\.example$'; then
+            echo "Committed .env file detected"; exit 1
+          fi
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build multi-stage Docker image
+        run: docker build -t labcue-local .
