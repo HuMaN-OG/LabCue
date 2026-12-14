@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+data/
+.pytest_cache/
+models/
+*.sqlite3
+*.sqlite3-*
+benchmark/generated/
+frontend/node_modules/
+frontend/*.tsbuildinfo
+.github/modernize/
+playwright-report/
+test-results/
