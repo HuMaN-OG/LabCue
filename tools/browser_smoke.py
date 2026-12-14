@@ -89,7 +89,10 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
         assert len(project["cues"]) == 4 and project["phrases"][0]["edited"]
         assert any(c["review_status"] == "approved" and "stations" in c["text"] for c in project["cues"])
         page.get_by_text("4 total", exact=False).first.wait_for()
+        page.set_viewport_size({"width": 1440, "height": 1024})
+        page.get_by_label("Cue timestamp in seconds").scroll_into_view_if_needed()
         page.screenshot(path=str(shot_dir / "11-review-transcript.png"))
+        page.set_viewport_size({"width": 1440, "height": 900})
 
         # Invalid review must keep the editor open and abort render before submission.
         starts = []

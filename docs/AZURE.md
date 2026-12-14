@@ -26,7 +26,8 @@ LabCue keeps all cloud calls **off by default**. Before any remote request leave
    AZURE_SPEECH_REGION=eastus
    AZURE_SPEECH_KEY=your-speech-key
    ```
-3. Restart LabCue (e.g. `docker compose up --build`), open **AI Services** in the Studio, and click **Verify Live**—or run:
+3. For a Speech resource that requires a custom subdomain, set `AZURE_SPEECH_STT_ENDPOINT` to its HTTPS resource root such as `https://your-resource.cognitiveservices.azure.com`. Leave it empty to use the regional short-audio endpoint. Synthesis and the voice list use the configured region.
+4. Restart LabCue. In **AI Services**, **Check voice list** tests access to the regional voice catalogue. To test actual recognition and synthesis on the bundled synthetic clip, run this command only after approving the resource and its usage.
    ```sh
    python tools/check_azure.py --provider speech --live
    ```
@@ -44,3 +45,18 @@ Both `*.openai.azure.com` and `*.services.ai.azure.com` `/openai/v1/chat/complet
 
 ### 3. Azure Vision 4.0 Read (Legacy Optional)
 Azure Vision 4.0 Read (`2024-02-01`) is optional and scheduled for retirement in September 2028; local Tesseract OCR is recommended by default.
+
+
+## What verification covers
+
+`python tools/check_azure.py --provider speech` checks local settings without a network request. Substitute `vision` or `foundry` to check the other providers. The dashboard and CLI use the same server settings. Keep keys in the server environment and leave consent off for local work.
+
+| Provider | Dashboard request | Explicit CLI check with `--live` |
+| --- | --- | --- |
+| Speech | Fetches the voice list | Transcribes demo audio and measures a synthesized WAV |
+| Vision | Reads a sample frame | Requires OCR lines from the sample frame |
+| Foundry | Sends a short text chat | Sends a before/after frame pair and validates the returned cue list |
+
+Live probes bypass cached responses and leave the normal cache intact. Metered requests reserve local units first, including failed requests. A POST is sent once per reservation. A successful probe records its scope and time. Recheck after resource or credential changes. A model can legitimately omit uncertain cues.
+
+The controlled tests in [the handoff](HANDOFF.md) use mock HTTP responses for cloud contracts. No live Azure account was verified during that run.
