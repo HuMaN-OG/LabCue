@@ -1,0 +1,527 @@
+{
+  "fixture_type": "synthetic UI, code, slide, math, and diagram clips; reference timestamps are fixture construction marks, not independent human annotations",
+  "limitations": "Synthetic clips have clean transitions without camera shake, cursor noise, or real lecture audio; results do not represent real-world general accuracy.",
+  "tolerance_seconds": 0.5,
+  "clips": [
+    {
+      "case": "static",
+      "category": "minimal-change",
+      "duration": 12,
+      "reference": [],
+      "baseline_times": [],
+      "enhanced_times": [],
+      "baseline": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0
+      },
+      "enhanced": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 0.788
+    },
+    {
+      "case": "menu",
+      "category": "software-demo",
+      "duration": 8,
+      "reference": [
+        2
+      ],
+      "baseline_times": [
+        2.0
+      ],
+      "enhanced_times": [
+        2.0
+      ],
+      "baseline": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      },
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 0.704
+    },
+    {
+      "case": "filter",
+      "category": "software-demo",
+      "duration": 8,
+      "reference": [
+        2
+      ],
+      "baseline_times": [
+        2.0
+      ],
+      "enhanced_times": [
+        2.0
+      ],
+      "baseline": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      },
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 0.789
+    },
+    {
+      "case": "confirmation",
+      "category": "software-demo",
+      "duration": 10,
+      "reference": [
+        4
+      ],
+      "baseline_times": [
+        4.0
+      ],
+      "enhanced_times": [
+        4.0
+      ],
+      "baseline": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      },
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 0.867
+    },
+    {
+      "case": "three states",
+      "category": "software-demo",
+      "duration": 12,
+      "reference": [
+        2,
+        5,
+        8
+      ],
+      "baseline_times": [
+        2.0,
+        5.0,
+        8.0
+      ],
+      "enhanced_times": [
+        2.0,
+        5.0,
+        8.0
+      ],
+      "baseline": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0
+      },
+      "enhanced": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 1.59
+    },
+    {
+      "case": "rapid",
+      "category": "software-demo",
+      "duration": 8,
+      "reference": [
+        2,
+        2.75,
+        4
+      ],
+      "baseline_times": [
+        4.0
+      ],
+      "enhanced_times": [
+        2.0,
+        2.75,
+        4.0
+      ],
+      "baseline": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 2
+      },
+      "enhanced": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 0.723
+    },
+    {
+      "case": "brief cosmetic",
+      "category": "minimal-change",
+      "duration": 8,
+      "reference": [],
+      "baseline_times": [
+        2.0
+      ],
+      "enhanced_times": [],
+      "baseline": {
+        "tp": 0,
+        "fp": 1,
+        "fn": 0
+      },
+      "enhanced": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 0.738
+    },
+    {
+      "case": "repeat state",
+      "category": "software-demo",
+      "duration": 10,
+      "reference": [
+        2,
+        4,
+        6
+      ],
+      "baseline_times": [
+        2.0,
+        6.0
+      ],
+      "enhanced_times": [
+        2.0,
+        4.0,
+        6.0
+      ],
+      "baseline": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 1
+      },
+      "enhanced": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 1.147
+    },
+    {
+      "case": "late change",
+      "category": "limited-narration",
+      "duration": 8,
+      "reference": [
+        7
+      ],
+      "baseline_times": [
+        7.0
+      ],
+      "enhanced_times": [
+        7.0
+      ],
+      "baseline": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      },
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 0.768
+    },
+    {
+      "case": "dense",
+      "category": "dense-events",
+      "duration": 12,
+      "reference": [
+        1,
+        3,
+        5,
+        7,
+        9
+      ],
+      "baseline_times": [
+        1.0,
+        7.0
+      ],
+      "enhanced_times": [
+        1.0,
+        3.0,
+        5.0,
+        7.0,
+        9.0
+      ],
+      "baseline": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 3
+      },
+      "enhanced": {
+        "tp": 5,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 1.293
+    },
+    {
+      "case": "programming tutorial",
+      "category": "programming",
+      "duration": 10,
+      "reference": [
+        2,
+        6
+      ],
+      "baseline_times": [],
+      "enhanced_times": [
+        2.0
+      ],
+      "baseline": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 2
+      },
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 1
+      },
+      "seconds": 0.613
+    },
+    {
+      "case": "presentation slides",
+      "category": "slides",
+      "duration": 10,
+      "reference": [
+        3,
+        7
+      ],
+      "baseline_times": [
+        7.0
+      ],
+      "enhanced_times": [
+        7.0
+      ],
+      "baseline": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 1
+      },
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 1
+      },
+      "seconds": 0.718
+    },
+    {
+      "case": "math explanation",
+      "category": "mathematics",
+      "duration": 10,
+      "reference": [
+        2.5,
+        6.5
+      ],
+      "baseline_times": [
+        3.0
+      ],
+      "enhanced_times": [
+        2.5,
+        6.5
+      ],
+      "baseline": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 1
+      },
+      "enhanced": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 0.815
+    },
+    {
+      "case": "educational diagram",
+      "category": "diagram",
+      "duration": 11,
+      "reference": [
+        3,
+        7.5
+      ],
+      "baseline_times": [
+        3.0,
+        8.0
+      ],
+      "enhanced_times": [
+        3.0,
+        7.5
+      ],
+      "baseline": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0
+      },
+      "enhanced": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0
+      },
+      "seconds": 1.247
+    }
+  ],
+  "baseline": {
+    "tp": 16,
+    "fp": 1,
+    "fn": 10,
+    "precision": 0.9411764705882353,
+    "recall": 0.6153846153846154,
+    "f1": 0.744186046511628
+  },
+  "enhanced": {
+    "tp": 24,
+    "fp": 0,
+    "fn": 2,
+    "precision": 1.0,
+    "recall": 0.9230769230769231,
+    "f1": 0.9600000000000001
+  },
+  "scheduling": {
+    "importance_tradeoff": {
+      "schedule": {
+        "narrated": 2,
+        "total_cues": 3,
+        "importance": 5,
+        "coverage_percent": 83.3,
+        "detected_overlap_seconds": 0,
+        "rows": [
+          {
+            "id": 1,
+            "at": 1,
+            "length": 3,
+            "importance": 1,
+            "start": null,
+            "end": null,
+            "status": "text only \u2014 no room for the recorded voice"
+          },
+          {
+            "id": 2,
+            "at": 2,
+            "length": 2,
+            "importance": 3,
+            "start": 2,
+            "end": 4,
+            "status": "narrated"
+          },
+          {
+            "id": 3,
+            "at": 6,
+            "length": 1,
+            "importance": 2,
+            "start": 6.25,
+            "end": 7.25,
+            "status": "narrated"
+          }
+        ]
+      },
+      "optimized_schedule": {
+        "narrated": 2,
+        "total_cues": 3,
+        "importance": 5,
+        "coverage_percent": 83.3,
+        "detected_overlap_seconds": 0,
+        "rows": [
+          {
+            "id": 1,
+            "at": 1,
+            "length": 3,
+            "importance": 1,
+            "start": null,
+            "end": null,
+            "status": "text only \u2014 no room for the recorded voice or higher-priority cue selected"
+          },
+          {
+            "id": 2,
+            "at": 2,
+            "length": 2,
+            "importance": 3,
+            "start": 2.0,
+            "end": 4.0,
+            "status": "narrated"
+          },
+          {
+            "id": 3,
+            "at": 6,
+            "length": 1,
+            "importance": 2,
+            "start": 6.25,
+            "end": 7.25,
+            "status": "narrated"
+          }
+        ]
+      }
+    },
+    "dense_narration": {
+      "schedule": {
+        "narrated": 0,
+        "total_cues": 2,
+        "importance": 0,
+        "coverage_percent": 0.0,
+        "detected_overlap_seconds": 0,
+        "rows": [
+          {
+            "id": 1,
+            "at": 1,
+            "length": 2.2,
+            "importance": 2,
+            "start": null,
+            "end": null,
+            "status": "text only \u2014 no room for the recorded voice"
+          },
+          {
+            "id": 2,
+            "at": 5,
+            "length": 2.0,
+            "importance": 2,
+            "start": null,
+            "end": null,
+            "status": "text only \u2014 no room for the recorded voice"
+          }
+        ]
+      },
+      "optimized_schedule": {
+        "narrated": 0,
+        "total_cues": 2,
+        "importance": 0,
+        "coverage_percent": 0.0,
+        "detected_overlap_seconds": 0,
+        "rows": [
+          {
+            "id": 1,
+            "at": 1,
+            "length": 2.2,
+            "importance": 2,
+            "start": null,
+            "end": null,
+            "status": "text only \u2014 no room for the recorded voice or higher-priority cue selected"
+          },
+          {
+            "id": 2,
+            "at": 5,
+            "length": 2.0,
+            "importance": 2,
+            "start": null,
+            "end": null,
+            "status": "text only \u2014 no room for the recorded voice or higher-priority cue selected"
+          }
+        ]
+      }
+    }
+  },
+  "wall_seconds": 20.53,
+  "human_description_evaluation": "pending",
+  "azure_requests": 0
+}
