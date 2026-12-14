@@ -1,0 +1,59 @@
+{
+  "title": "Export a filtered survey table",
+  "duration": 24,
+  "mode": "sample",
+  "phrases": [
+    {
+      "start": 0.2,
+      "end": 3.43,
+      "text": "Let's isolate the entries that need attention."
+    },
+    {
+      "start": 8.2,
+      "end": 10.94,
+      "text": "Next, I'll export this view."
+    },
+    {
+      "start": 16.1,
+      "end": 17.315,
+      "text": "Here's the result."
+    }
+  ],
+  "busy": [
+    {
+      "start": 0.385063,
+      "end": 3.245938
+    },
+    {
+      "start": 8.377125,
+      "end": 10.714313
+    },
+    {
+      "start": 16.272625,
+      "end": 17.173625
+    }
+  ],
+  "cues": [
+    {
+      "id": 1,
+      "at": 4.0,
+      "text": "The Needs review filter shows two stations.",
+      "before": "before-1.jpg",
+      "after": "after-1.jpg"
+    },
+    {
+      "id": 2,
+      "at": 11.0,
+      "text": "The export menu offers CSV spreadsheet.",
+      "before": "before-2.jpg",
+      "after": "after-2.jpg"
+    },
+    {
+      "id": 3,
+      "at": 19.0,
+      "text": "The confirmation reads: Downloaded, review-queue.csv.",
+      "before": "before-3.jpg",
+      "after": "after-3.jpg"
+    }
+  ]
+}

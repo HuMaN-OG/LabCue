@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#133e35"><title>LabCue · Audio description studio</title><link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script></head>
+<body>
+<header><div class="mast"><a href="/" class="brand"><span aria-hidden="true" class="mark">▸</span>LabCue</a><span class="product">Audio description studio</span></div><span id="cloud">Checking Azure…</span></header>
+<main>
+<div class="top"><div><h1 id="title">Tutorial workspace</h1><p id="origin">Choose a saved project or open a video.</p></div><div class="actions"><button id="sample">Open example</button><button class="dark" id="uploadOpen">Open a video</button></div></div>
+<section class="projectbar" aria-label="Saved projects"><label for="history">Saved projects</label><select id="history"><option value="">Select a project</option></select><button id="reopen">Open</button><button id="delete">Delete</button></section><dialog id="upload"><form method="dialog"><div class="dialogtitle"><h2>Open your tutorial</h2><button aria-label="Close upload dialog">Close</button></div></form>
+<p>Choose an English software recording (up to 5 minutes and 200 MiB, configurable; 5-minute benchmark pending). Offline keeps media local. Azure Speech sends selected audio and/or approved narration text to your explicitly configured F0 resource. Advanced Foundry sends evidence frames and nearby text.</p>
+<p id="connection"></p><label for="file">MP4 or MOV file</label><input id="file" type="file" accept=".mp4,.mov,video/mp4,video/quicktime"><label for="stt">Speech recognition</label><select id="stt"><option value="local">Local</option><option value="azure">Azure Speech F0</option></select><label for="tts">Narration voice</label><select id="tts"><option value="local">Local</option><option value="azure">Azure Speech F0</option></select><label for="ocr">OCR</label><select id="ocr"><option value="local">Local Tesseract</option><option value="azure">Azure Vision F0 (legacy)</option></select><button class="dark" id="manual">Analyze tutorial</button> <button id="analyze">Advanced Foundry</button></dialog>
+<p id="status" role="status" aria-live="polite"></p>
+<div class="grid"><section class="viewer"><div class="sectionhead"><h2>Playback</h2><span id="duration"></span></div>
+<div class="tabs" aria-label="Playback version"><button class="tab selected" id="original" aria-pressed="true">Original</button><button class="tab" id="described" aria-pressed="false" disabled>With descriptions</button></div>
+<video id="video" controls playsinline preload="metadata" aria-label="Tutorial video"></video>
+<div id="metrics" class="metrics" aria-live="polite"></div><details class="transcript"><summary>Instructor transcript</summary><div id="transcript"></div></details>
+<div id="exports" hidden><h3>Download your review</h3><div id="links"></div><p id="summary"></p></div>
+</section>
+<section class="editor"><div class="sectionhead"><h2>Review cues</h2><span id="count"></span></div>
+<p class="hint">Compare the frames, edit the description and approve the cues you want to hear.</p>
+<div id="cues"></div><button id="saveReview" disabled>Save review</button><button id="render" class="primary" disabled>Generate described video</button></section></div></main>
+<template id="cue-template"><article class="cue"><div class="cuehead"><button class="seek" title="Play from this action"></button><label class="approve"><input type="checkbox"> Approve</label></div><label class="cue-label">Audio description<textarea maxlength="240" rows="2"></textarea></label>
+<details><summary>Compare frames</summary><div class="frames"></div></details><p class="evidence"></p><button class="reject" type="button">Reject</button><div class="outcome"></div></article></template>
+</body></html>
