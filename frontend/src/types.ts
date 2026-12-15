@@ -63,6 +63,7 @@ export interface Coverage {
 }
 
 export interface ExportVersion {
+  extended_ready?: boolean;
   version: string;
   cues: Cue[];
   voice?: string;
@@ -174,7 +175,7 @@ export interface JobProgress {
   message: string;
   cancel_requested?: boolean;
   project_id?: string | null;
-  result?: ProjectData | ExportVersion | null;
+  result?: ProjectData | ExportVersion | { version: string; cached: boolean } | null;
   error?: string | null;
 }
 

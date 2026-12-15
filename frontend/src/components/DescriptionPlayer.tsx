@@ -4,18 +4,20 @@ import type { Cue, ExportVersion } from "../types";
 interface Props {
   job: string;
   latest: ExportVersion;
-  described: boolean;
+  view: "Original" | "Described" | "Extended";
 }
 
-// A listening option local to the player. The exported timeline stays unchanged.
-export function DescriptionPlayer({ job, latest, described }: Props) {
+export function DescriptionPlayer({ job, latest, view }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const heard = useRef(new Set<number>());
-  const [extended, setExtended] = useState(false);
+  const [pauseEnabled, setPauseEnabled] = useState(false);
   const [speaking, setSpeaking] = useState<Cue | null>(null);
   const [warning, setWarning] = useState("");
   const base = "/api/" + job + "/exports/" + latest.version + "/";
+  const source = view === "Original" ? "/api/" + job + "/media/source.mp4" :
+    base + (view === "Extended" ? "extended/extended.mp4" : "described.mp4");
+  const captions = base + (view === "Extended" ? "extended/extended.vtt" : "captions.vtt");
   const remaining = latest.cues.filter(c => c.start == null && c.pause_audio);
 
   useEffect(() => () => {
@@ -27,7 +29,10 @@ export function DescriptionPlayer({ job, latest, described }: Props) {
     audio.current?.pause();
     audio.current = null;
     setSpeaking(null);
-    if (resume) void video.current?.play().catch(() => setWarning("Press Play to resume the lesson."));
+    if (resume && video.current) {
+      if (video.current.ended) checkCue();
+      else void video.current.play().catch(() => setWarning("Press Play to resume the lesson."));
+    }
   }
 
   function resetAfterSeek() {
@@ -38,7 +43,7 @@ export function DescriptionPlayer({ job, latest, described }: Props) {
 
   function checkCue() {
     const player = video.current;
-    if (!player || !extended || audio.current || player.seeking || player.paused) return;
+    if (!player || !pauseEnabled || audio.current || player.seeking || (player.paused && !player.ended)) return;
     const cue = remaining.find(c => !heard.current.has(c.id) && c.at <= player.currentTime);
     if (!cue) return;
     heard.current.add(cue.id);
@@ -63,11 +68,12 @@ export function DescriptionPlayer({ job, latest, described }: Props) {
     <>
       <video
         ref={video} controls playsInline
-        aria-label={described ? "Described lesson" : "Original lesson"}
+        aria-label={view + " lesson"}
         poster={"/api/" + job + "/media/poster.jpg"}
         className="w-full aspect-video bg-black"
-        src={described ? base + "described.mp4" : "/api/" + job + "/media/source.mp4"}
+        src={source}
         onTimeUpdate={checkCue}
+        onEnded={checkCue}
         onSeeking={resetAfterSeek}
         onPlay={() => { if (audio.current) stop(); }}
         onVolumeChange={e => {
@@ -78,20 +84,20 @@ export function DescriptionPlayer({ job, latest, described }: Props) {
         }}
         onError={() => setWarning("Video unavailable. Reopen the project or regenerate the export.")}
       >
-        {described && <track kind="captions" label="English captions" srcLang="en" src={base + "captions.vtt"} default />}
+        {view !== "Original" && <track kind="captions" label="English captions" srcLang="en" src={captions} default />}
       </video>
-      {described && remaining.length > 0 && (
+      {view === "Described" && remaining.length > 0 && (
         <div className="px-4 py-3 space-y-1.5 text-xs">
           <label className="flex items-center gap-2 cursor-pointer font-semibold">
-            <input type="checkbox" checked={extended} onChange={e => {
-              if (audio.current) stop(true);
-              setExtended(e.target.checked);
+            <input type="checkbox" checked={pauseEnabled} onChange={e => {
+              if (audio.current) stop(!video.current?.ended);
+              setPauseEnabled(e.target.checked);
               resetAfterSeek();
             }} />
             Pause to read missed descriptions ({remaining.length})
           </label>
           <p style={{ color: "var(--text-secondary)" }}>
-            During playback the lesson pauses for each extra line, then resumes. The MP4 keeps its original timing.
+            During playback the lesson pauses for each extra line, then resumes. This setting affects the player only.
           </p>
           <div aria-live="polite">
             {speaking && (

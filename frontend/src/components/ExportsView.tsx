@@ -21,6 +21,7 @@ interface ExportsViewProps {
   onFitPauses: (value: boolean) => void;
   renderStatusMsg: string | null;
   onRender: () => Promise<void>;
+  onExtend: () => Promise<void>;
   onGoStudio: () => void;
 }
 
@@ -42,9 +43,10 @@ export const ExportsView: React.FC<ExportsViewProps> = ({
   fitPauses,
   onFitPauses,
   onRender,
+  onExtend,
   onGoStudio,
 }) => {
-  const [compareDescribed, setCompareDescribed] = useState(true);
+  const [view, setView] = useState<"Original" | "Described" | "Extended">("Described");
 
   if (!project) {
     return (
@@ -61,6 +63,8 @@ export const ExportsView: React.FC<ExportsViewProps> = ({
   const approvedCount = project.cues.filter((c) => c.review_status === "approved" && c.text.trim()).length;
   const narratedCount = latest ? latest.cues.filter((c) => c.start != null).length : 0;
   const missed = (latest?.cues.length ?? 0) - narratedCount;
+  const canExtend = missed > 0 && latest?.cues.every(c => c.start != null || c.pause_audio);
+  const views = ["Original", "Described", "Extended"] as const;
 
   return (
     <div className="p-3 md:p-6 max-w-6xl mx-auto space-y-6">
@@ -68,7 +72,7 @@ export const ExportsView: React.FC<ExportsViewProps> = ({
         <div>
           <h1 className="text-xl font-bold tracking-tight">Export Centre · {project.title}</h1>
           <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
-            Compare the audio, check which lines were spoken and download the eight export files.
+            Compare narration and download the version that works for your audience.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -98,7 +102,7 @@ export const ExportsView: React.FC<ExportsViewProps> = ({
         Fit short pauses on the next export · speed up missed lines by at most 20%, capped at 1.5×
       </label>
 
-      {renderStatusMsg && (
+      {renderStatusMsg && !rendering && (
         <div className="px-4 py-2.5 rounded-md border text-xs font-mono-tech" style={{ background: "var(--bg-surface)", borderColor: "var(--accent-primary)", color: "var(--accent-primary)" }}>
           {renderStatusMsg}
         </div>
@@ -121,34 +125,19 @@ export const ExportsView: React.FC<ExportsViewProps> = ({
               <div className="px-4 py-2.5 border-b flex flex-wrap gap-2 items-center justify-between text-xs" style={{ background: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}>
                 <span className="font-semibold">Comparison Player</span>
                 <div className="inline-flex rounded border p-0.5" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-canvas)" }}>
-                  <button
-                    type="button"
-                    aria-pressed={!compareDescribed}
-                    onClick={() => setCompareDescribed(false)}
-                    className="px-2.5 py-0.5 rounded text-[11px] font-semibold cursor-pointer"
-                    style={{
-                      background: !compareDescribed ? "var(--bg-elevated)" : "transparent",
-                      color: !compareDescribed ? "var(--text-primary)" : "var(--text-secondary)",
-                    }}
-                  >
-                    Original
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={compareDescribed}
-                    onClick={() => setCompareDescribed(true)}
-                    className="px-2.5 py-0.5 rounded text-[11px] font-semibold cursor-pointer"
-                    style={{
-                      background: compareDescribed ? "var(--accent-primary)" : "transparent",
-                      color: compareDescribed ? "var(--accent-primary-ink)" : "var(--text-secondary)",
-                    }}
-                  >
-                    Described
-                  </button>
+                  {views.filter(v => v !== "Extended" || latest.extended_ready).map(v => (
+                    <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
+                      className="px-2.5 py-1.5 rounded text-[11px] font-semibold cursor-pointer"
+                      style={{
+                        background: view === v ? "var(--accent-primary)" : "transparent",
+                        color: view === v ? "var(--accent-primary-ink)" : "var(--text-secondary)",
+                      }}>
+                      {v}
+                    </button>
+                  ))}
                 </div>
               </div>
-              <DescriptionPlayer job={project.job} latest={latest} described={compareDescribed}
-                key={latest.version + String(compareDescribed)} />
+              <DescriptionPlayer job={project.job} latest={latest} view={view} key={latest.version + view} />
             </div>
 
             <div className="lg:col-span-5 min-w-0 rounded-lg border p-4 space-y-3" style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}>
@@ -157,21 +146,21 @@ export const ExportsView: React.FC<ExportsViewProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <div className="p-2.5 rounded border" style={{ background: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}>
-                  <div style={{ color: "var(--text-muted)" }}>Narrated in MP4</div>
+                  <div style={{ color: "var(--text-muted)" }}>Standard MP4</div>
                   <div className="font-mono-tech text-base font-bold mt-0.5">{narratedCount} / {latest.cues.length}</div>
                 </div>
                 <div className="p-2.5 rounded border" style={{ background: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}>
-                  <div style={{ color: "var(--text-muted)" }}>Detected overlap</div>
+                  <div style={{ color: "var(--text-muted)" }}>Standard overlap</div>
                   <div className="font-mono-tech text-base font-bold mt-0.5" style={{ color: "var(--accent-primary)" }}>
                     {project.scheduler ? project.scheduler.detected_speech_overlap_seconds + "s" : "Unavailable"}
                   </div>
                 </div>
               </div>
 
-              {narratedCount < latest.cues.length && (
-                <p className="text-xs leading-relaxed" style={{color: "var(--accent-warn)"}}>
-                  {missed} approved {missed === 1 ? "line" : "lines"} could not fit in the MP4.
-                  Review the gaps below before shortening any text in Studio.
+              {missed > 0 && (
+                <p className="text-xs leading-relaxed" style={{color: "var(--text-secondary)"}}>
+                  {missed} approved {missed === 1 ? "line" : "lines"} could not fit in the standard MP4.
+                  {!canExtend && " Generate a fresh export to save audio for these lines."}
                 </p>
               )}
               {project.scheduler?.fit_pauses && project.scheduler.original_narrated != null && narratedCount > project.scheduler.original_narrated && (
@@ -201,7 +190,7 @@ export const ExportsView: React.FC<ExportsViewProps> = ({
                         color: c.start != null ? "var(--accent-primary)" : "var(--accent-warn)",
                       }}
                     >
-                      {c.start != null ? `${formatStamp(c.start)}–${formatStamp(c.end)}` : c.pause_audio ? "Player only" : "Text only"}
+                      {c.start != null ? `${formatStamp(c.start)}–${formatStamp(c.end)}` : c.pause_audio ? (latest.extended_ready ? "Extended" : "Player only") : "Text only"}
                     </span>
                   </div>
                 ))}
@@ -209,7 +198,40 @@ export const ExportsView: React.FC<ExportsViewProps> = ({
             </div>
           </div>
 
-          {/* All 8 Artifact Downloads */}
+          {canExtend && (
+            <section aria-label="Extended copy" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3"
+              style={{ background: "var(--bg-surface)", borderColor: "var(--accent-primary)" }}>
+              <div className="flex-1 min-w-0 basis-64">
+                <h2 className="font-bold text-sm">
+                  {latest.extended_ready ? `Extended copy · ${latest.cues.length} of ${latest.cues.length} lines included` :
+                    `Include ${missed === 1 ? "the missed line" : "all " + missed + " missed lines"} in a longer video`}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed" style={{color: "var(--text-secondary)"}}>
+                  {latest.extended_ready ? "The lesson pauses for each extra line. Use the extended captions with this MP4." :
+                    "Pause the lesson while saved narration plays. This runs locally and keeps the standard files unchanged."}
+                </p>
+              </div>
+              {latest.extended_ready ? (
+                <div className="flex flex-wrap gap-2">
+                  {[["extended.mp4", "Extended MP4"], ["extended.vtt", "Extended VTT"], ["timing.json", "Timing JSON"]].map(([file, label]) => (
+                    <a key={file} download={file} href={`/api/${project.job}/exports/${latest.version}/extended/${file}`}
+                       className="inline-flex gap-1.5 items-center rounded-md border px-3 py-2 text-xs font-semibold"
+                       style={{color: "var(--accent-primary)", borderColor: "var(--border-strong)"}}>
+                      <Download className="w-3.5 h-3.5" /> {label}
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <button type="button" disabled={rendering} onClick={() => void onExtend()}
+                  className="px-4 py-2 rounded-md text-xs font-bold cursor-pointer"
+                  style={{background: "var(--accent-primary)", color: "var(--accent-primary-ink)"}}>
+                  Create extended copy
+                </button>
+              )}
+            </section>
+          )}
+
+          <h2 className="font-bold text-sm">Standard files · original timing</h2>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {EXPORT_ITEMS.map((item) => (
               <a

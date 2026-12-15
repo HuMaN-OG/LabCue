@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   BarChart3,
   Cloud,
@@ -28,7 +28,6 @@ import type {
   AppView,
   CloudStatus,
   Cue,
-  ExportVersion,
   HealthInfo,
   ProjectData,
   ProjectSummary,
@@ -72,7 +71,8 @@ export const App: React.FC = () => {
   const [renderStatusMsg, setRenderStatusMsg] = useState<string | null>(null);
   const [liveMessage, setLiveMessage] = useState("");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
-  const renderPollRef = useRef<number | null>(null);
+  const [renderJob, setRenderJob] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -104,9 +104,6 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void refreshMeta();
-    return () => {
-      if (renderPollRef.current) window.clearInterval(renderPollRef.current);
-    };
   }, [refreshMeta]);
 
   useEffect(() => {
@@ -255,8 +252,23 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleRender = async () => {
+  const cancelRender = async () => {
+    if (!renderJob || cancelling) return;
+    setCancelling(true);
+    try {
+      await api.cancelJob(renderJob);
+    } catch (err) {
+      setCancelling(false);
+      setErrorBanner(err instanceof Error ? err.message : "Could not request cancellation.");
+    }
+  };
+
+  const handleRender = async (extend = false) => {
     if (!project || saving || rendering) return;
+    if (extend && (dirty || !project.latest_export)) {
+      setErrorBanner("Generate a standard export for these edits first.");
+      return;
+    }
     const target = dirty ? await saveReview() : project;
     if (!target) return;
     const approved = target.cues
@@ -268,40 +280,44 @@ export const App: React.FC = () => {
     }
     setRendering(true);
     setErrorBanner(null);
-    setRenderStatusMsg("Starting synthesis and scheduling…");
-
+    setRenderStatusMsg(extend ? "Preparing the longer copy…" : "Starting synthesis and scheduling…");
     try {
-      const started = await api.renderAsync(target.job, approved, voice, rate, target.revision, fitPauses);
-      renderPollRef.current = window.setInterval(async () => {
-        try {
-          const st = await api.jobStatus(started.job_id);
-          setRenderStatusMsg(st.message);
-          if (st.status === "completed" && st.result) {
-            if (renderPollRef.current) window.clearInterval(renderPollRef.current);
-            const exp = st.result as ExportVersion;
-            const refreshed = await api.getProject(target.job);
-            setProject(refreshed);
-            setRendering(false);
-            setRenderStatusMsg(`Export ready (${exp.cues.filter((c) => c.start != null).length} of ${exp.cues.length} narrated in MP4).`);
-            announce("Described video export ready.");
-            void refreshMeta();
-          } else if (st.status === "failed" || st.status === "cancelled") {
-            if (renderPollRef.current) window.clearInterval(renderPollRef.current);
-            setRendering(false);
-            setRenderStatusMsg(null);
-            setErrorBanner(st.error || st.message);
+      const started = extend && target.latest_export
+        ? await api.extendExport(target.job, target.latest_export.version, target.revision)
+        : await api.renderAsync(target.job, approved, voice, rate, target.revision, fitPauses);
+      setRenderJob(started.job_id);
+      // Wait for each status response before polling again on slower connections.
+      for (;;) {
+        await new Promise(resolve => window.setTimeout(resolve, 450));
+        const st = await api.jobStatus(started.job_id);
+        setRenderStatusMsg(st.message);
+        if (st.status === "completed") {
+          const refreshed = await api.getProject(target.job);
+          const exp = refreshed.latest_export;
+          if (!exp || !st.result || !("version" in st.result) || exp.version !== st.result.version || (extend && !exp.extended_ready)) {
+            throw new Error("The project changed. Reopen it to check the latest export.");
           }
-        } catch (err) {
-          if (renderPollRef.current) window.clearInterval(renderPollRef.current);
-          setRendering(false);
-          setRenderStatusMsg(null);
-          setErrorBanner(err instanceof Error ? err.message : "Failed to check render progress.");
+          setProject(refreshed);
+          setRenderStatusMsg(extend ? "Extended copy ready. Use its matching captions." :
+            `Export ready (${exp.cues.filter(c => c.start != null).length} of ${exp.cues.length} narrated in MP4).`);
+          announce(extend ? "Extended copy ready." : "Described video export ready.");
+          void refreshMeta();
+          return;
         }
-      }, 450);
+        if (st.status === "cancelled") {
+          setRenderStatusMsg("Export cancelled. Your review is saved.");
+          announce("Export cancelled.");
+          return;
+        }
+        if (st.status === "failed") throw new Error(st.error || st.message);
+      }
     } catch (err) {
-      setRendering(false);
       setRenderStatusMsg(null);
-      setErrorBanner(err instanceof Error ? err.message : "Render failed to start.");
+      setErrorBanner(err instanceof Error ? err.message : "Reopen the project to check the latest export.");
+    } finally {
+      setRendering(false);
+      setRenderJob(null);
+      setCancelling(false);
     }
   };
 
@@ -473,6 +489,15 @@ export const App: React.FC = () => {
         </div>
       </header>
 
+      {rendering && (
+        <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-2 border-b text-xs"
+             style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}>
+          <span role="status">{cancelling ? "Stopping after the current media step…" : renderStatusMsg}</span>
+          <button type="button" className="underline cursor-pointer p-1" disabled={!renderJob || cancelling}
+                  onClick={() => void cancelRender()}>Cancel export</button>
+        </div>
+      )}
+
       {/* Error banner */}
       {errorBanner && (
         <div
@@ -609,7 +634,7 @@ export const App: React.FC = () => {
                 if (!result) throw new Error("Regeneration cancelled. Review the error above.");
                 return result;
               }}
-              onRenderVideo={handleRender}
+              onRenderVideo={() => handleRender()}
               onGoProjects={() => setView("projects")}
               onGoExports={() => setView("exports")}
               onAnnounce={announce}
@@ -624,7 +649,9 @@ export const App: React.FC = () => {
               project={project}
               rendering={rendering}
               renderStatusMsg={renderStatusMsg}
-              onRender={handleRender}
+              onRender={() => handleRender()}
+              onExtend={() => handleRender(true)}
+              key={project?.latest_export?.version}
               onGoStudio={() => setView("studio")}
               fitPauses={fitPauses}
               onFitPauses={setFitPauses}
