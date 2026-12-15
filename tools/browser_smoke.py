@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
+def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True, axe_path=None):
     shot_dir.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -258,6 +258,9 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
         assert a11y["h1Count"] == 1, f"Expected 1 h1, got {a11y}"
 
         assert not errors, f"Console/page errors detected: {errors}"
+        if axe_path:
+            from accessibility import check_views
+            check_views(browser, base_url, axe_path)
         browser.close()
         print(f"Browser E2E & visual checks passed cleanly. Screenshots saved in {shot_dir}")
 
@@ -267,8 +270,11 @@ if __name__ == "__main__":
     parser.add_argument("--url", default="")
     parser.add_argument("--screenshots", default=str(ROOT / "docs/screenshots"))
     parser.add_argument("--skip-upload", action="store_true")
+    parser.add_argument("--axe", type=Path, help="Trusted local axe.min.js for optional accessibility scans")
     args = parser.parse_args()
 
+    if args.url and args.axe:
+        parser.error("Run --axe on the built-in disposable server without --url")
     if args.url:
         run_smoke(args.url, Path(args.screenshots), test_upload=not args.skip_upload)
     else:
@@ -290,7 +296,7 @@ if __name__ == "__main__":
                             break
                     except OSError:
                         time.sleep(0.25)
-                run_smoke(f"http://127.0.0.1:{port}", Path(args.screenshots), test_upload=not args.skip_upload)
+                run_smoke(f"http://127.0.0.1:{port}", Path(args.screenshots), test_upload=not args.skip_upload, axe_path=args.axe)
             finally:
                 server.terminate()
                 server.wait(timeout=10)
