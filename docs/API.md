@@ -51,8 +51,17 @@ The returned `project_id` identifies the media workspace. The returned `job_id` 
 | `POST /api/{job}/cues/{cue_id}/preview` | Send `text` and optional `tts`, `rate`, `voice`. Returns the audio URL, duration and provider. |
 | `GET /api/projects/{job}/waveform` | Returns waveform data. Retrieve evidence from `/api/{job}/media/{name}` using the filenames in the project. |
 | `POST /api/{job}/render-async` | Send the complete approved selection with its revision. Optional `rate` ranges from 0.75 to 1.5. `fit_pauses` defaults to false. Synchronous `/render` takes the same body. |
-| `GET /api/{job}/exports/{version}/{name}` | Fetch an allowed artifact. `review.json` distinguishes approved events, actual MP4 placements, eligible `pause_audio` and the scheduler counts. Player-only audio does not count towards the mix. |
+| `GET /api/{job}/exports/{version}/{name}` | Fetch an allowed artifact. `review.json` distinguishes approved events, actual MP4 placements, eligible `pause_audio` and the scheduler counts. Additional audio does not count towards the standard mix. |
+| `POST /api/{job}/exports/{version}/extend?revision=N` | Queue an optional local copy of the latest export. Requires a matching revision and saved audio for each missed line. No request body or new synthesis. Poll the returned `job_id`. On success `result` contains `version` and `cached`. |
+| `GET /api/{job}/exports/{version}/extended/{name}` | Retrieve `extended.mp4`, `extended.vtt` or `timing.json` after publication. Partial work stays private. |
 | `PATCH /api/projects/{job}`, `POST /api/projects/{job}/duplicate` and `DELETE /api/projects/{job}` | Rename using a JSON title, copy a project or remove its local data. Deletion clears the shared response cache. |
 | `GET /api/status`, `GET /api/azure/overview` and `POST /api/azure/test` | Inspect configuration, quota and probe status. The final route may make a live request with a service value of `speech`, `vision` or `foundry`. Read [the consent guide](AZURE.md) first. |
 
 Older clients may omit a revision and lose optimistic concurrency checks. On 409 preserve the open draft, reload the latest project in a separate view and reconcile edits. A 429 signals a busy media slot. A 413 indicates a byte limit. A 422 indicates invalid content or a failed media operation. A provider failure can return 503. The service permits a single worker only.
+
+
+## Extended video contract
+
+Refresh `GET /api/projects/{job}` after completion. The server derives `latest_export.extended_ready` from the complete bundle on disk. No review revision or standard file changes. Repeating the same request reuses a completed copy. An older project missing the saved WAVs needs a fresh standard render. Check the chosen speech provider and consent before regenerating.
+
+The extended MP4 runs at 24 frames per second. In `timing.json` each hold records the cue ID, `source_frame` (number of source frames consumed), `added_frames` and the voice interval `start` to `end` on the **extended** clock, in seconds. A hold begins after the consumed frames and all earlier insertions. Source playback resumes at that same cut. Pair this video with `extended.vtt`. The standard SRT, VTT, WAV, review JSON, events and overlap measurement still use the original clock.

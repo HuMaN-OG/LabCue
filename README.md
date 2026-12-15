@@ -13,9 +13,10 @@ The default workflow runs on one local computer. No Azure account is needed for 
 1. Start the app using the [local setup](#local-setup) and choose **Try Worked Example**. This opens a prepared 24-second project. To run fresh analysis, import [demo/source.mp4](demo/source.mp4) using **Local Offline**.
 2. Select the cue at 00:04. Check the filter change against the instructor’s words. Search for “attention” to locate the nearby speech. Edit text under **Instructor Transcript** without changing the time boundaries.
 3. Preview a short line such as “Only the two stations needing review remain.” Approve it and choose **Generate Video**. Use **Add Cue** for a missed event.
-4. In **Exports**, compare **Original** and **Described**. Check the number narrated in the MP4 alongside detected speech overlap. With dense speech, the player can pause to read remaining lines. The MP4 and caption timestamps stay on the original clock.
+4. In **Exports**, compare **Original** and **Described**. Check the number narrated in the MP4 alongside detected speech overlap. With dense speech, the player can pause to read remaining lines. The standard MP4 and its captions stay on the original clock.
+5. When a line misses the mix, choose **Create extended copy**. Play **Extended** and download **Extended MP4** with **Extended VTT**. The picture and instructor pause for the extra words. This longer version reuses saved speech locally. For a quick example, add a description at 00:23 in the worked example and approve “A download confirmation appears.” before generating the standard export.
 
-[Transcript editor](docs/screenshots/11-review-transcript.png) · [Phone layout](docs/screenshots/12-studio-mobile.png) · [Paused playback](docs/screenshots/13-paused-description.png) · [Evaluation](docs/screenshots/08-evaluation.png)
+[Transcript editor](docs/screenshots/11-review-transcript.png) · [Phone layout](docs/screenshots/12-studio-mobile.png) · [Paused playback](docs/screenshots/13-paused-description.png) · [Extended video](docs/screenshots/15-extended-copy.png) · [Evaluation](docs/screenshots/08-evaluation.png)
 
 ## Local setup
 
@@ -66,6 +67,8 @@ flowchart TD
   I --> K["Write eight export files"]
   F --> L["Project JSON and SQLite catalog"]
   K --> L
+  K --> M["Optional extended MP4 and captions"]
+  J --> M
 ```
 
 The diagram shows the offline and hybrid workflows. FastAPI serves the React and TypeScript workspace. A single process coordinates media jobs, FFmpeg, OpenCV and Tesseract. Only configured, explicitly enabled cloud providers can receive data.
@@ -79,7 +82,7 @@ The diagram shows the offline and hybrid workflows. FastAPI serves the React and
 
 **Review controls** include waveform navigation, cue capture, editable speech segments, undo and redo for cue edits, voice preview, evidence zoom and conflict filters. The [keyboard guide](docs/INTERVIEW.md) covers the main shortcuts. [Azure setup](docs/AZURE.md) explains consent and what each probe actually checks.
 
-**Exports** include a described MP4, isolated description WAV, SRT, WebVTT, text transcript, events CSV, review JSON and HTML report. The player can reuse audio for approved lines that missed the mix. Listen to the actual output before sharing it.
+**Exports** include a described MP4, isolated description WAV, SRT, WebVTT, text transcript, events CSV, review JSON and HTML report. The player can reuse audio for approved lines that missed the mix. The optional longer MP4, its WebVTT captions and `timing.json` form a separate set. Listen to the actual output before sharing it.
 
 ## What the tests show
 
@@ -95,7 +98,9 @@ The [recorded comparison](benchmark/results.json) uses one-to-one matching withi
 
 **OCR recovered 7 of 9 complete changed lines** after whitespace normalization. A superscript and a footer were incomplete or wrong. A [hash experiment](benchmark/hash_probe.json) missed eight edits when comparing hash equality alone. The [pause experiment](benchmark/pause_fit.json) placed one recorded sentence in 5 of 9 windows with fitting enabled, up from 3 of 9. Detected overlap stayed at zero.
 
-The timestamps come from synthetic construction. These scores do not measure accuracy on lectures, transcription quality or accessibility for viewers. The previous build placed **0 of 6** selected lines in an independent real-recording trial. Repeating that trial with the new player and scheduler is a priority.
+The timestamps come from synthetic construction. These scores do not measure accuracy on lectures, transcription quality or accessibility for viewers. The previous build placed **0 of 6** selected lines in an independent real-recording trial. Repeating that trial with the new player, scheduler and extended copy is a priority.
+
+In a [separate synthetic speech test](docs/EVALUATION.md#extended-video), the standard export fit 0 of 6 lines in 24 seconds. The longer version contained all six and ran 40.542 seconds. A 300-second stress case added 60 lines and ran 465.417 seconds. Both comparisons keep the standard coverage score unchanged.
 
 ## Verification and project guides
 
@@ -104,6 +109,7 @@ LABCUE_REQUIRE_ASR=yes python -m pytest -q
 python benchmark/run.py
 python benchmark/pause_fit.py
 python benchmark/hash_probe.py
+python benchmark/dense_export.py
 python tools/long_smoke.py
 ```
 

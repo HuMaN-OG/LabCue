@@ -2,7 +2,21 @@
 
 [LC-02](https://github.com/HuMaN-OG/LabCue/issues/3) tracks the current work. Codex owns integration on `codex/labcue-localized-review`. Antigravity owns independent Windows, Docker, Azure and recording checks. Read the latest PR state and fetch the remote before continuing.
 
-## What changed since the previous session
+## Extended export follow-up
+
+Codex worked in `codex/labcue-extended-export` from `64360a4` so the independently reviewable heads of [#4](https://github.com/HuMaN-OG/LabCue/pull/4) and [#5](https://github.com/HuMaN-OG/LabCue/pull/5) stay fixed. The follow-up targets the branch of #5. Check [issue 3](https://github.com/HuMaN-OG/LabCue/issues/3) for the final SHAs and CI links. Do not merge a follow-up into a head already under review.
+
+| Commit | Scope |
+| --- | --- |
+| `526cfd6` | Optional asynchronous extended MP4, retimed WebVTT, versioned timing manifest and decoded frame, tone, concurrency and failure tests |
+| `8a044bd` | Private local waveform checks and synthetic tests at 24 and 300 seconds |
+| `7adbdec` | [Export Centre](screenshots/15-extended-copy.png) comparison and downloads, cancellation, serialized polling and browser checks |
+
+The final Linux run passed 72 tests in 140.00 s with one existing Starlette TestClient deprecation warning. TypeScript, the frontend production build, `pip check` and the Chromium upload and download workflow passed. The browser checked 8 standard and 3 optional downloads, played the extended copy past the original end and reopened it. Automated checks passed 28 axe scans and 50 width checks across the existing views and two new export states. Manual screen reader and listener testing remain open.
+
+The [extended video protocol](EVALUATION.md#extended-video) records two synthetic comparisons and a private verification command. All six inserted lines in the short case and 60 in the stress run matched their captions. The video grew from 24 to 40.542 s and from 300 to 465.417 s. Only the longer copy changes the duration. The earlier 0/6 real recording remains unverified on these heads. No new Azure or deployment evidence was supplied.
+
+## Review and detection work in PR 5
 
 [PR 2](https://github.com/HuMaN-OG/LabCue/pull/2) merged as `d5a174d`. The owner supplied Antigravity’s written PASS for `3b08b9b` with four non-blocking findings. It was recorded as a comment. There was no GitHub approval from Antigravity’s account. GitHub reported a clean merge and both CI jobs succeeded on [the reviewed commit](https://github.com/HuMaN-OG/LabCue/actions/runs/49410650310) and [the merge](https://github.com/HuMaN-OG/LabCue/actions/runs/49513002842). The pre-merge local run passed 36 tests in 72.58 s. See [prior evidence](PR2.md).
 
@@ -17,7 +31,7 @@
 
 [Windows PR 4](https://github.com/HuMaN-OG/LabCue/pull/4) preserves Antigravity’s `e1fd1e3` on `fix/windows-launcher-port-and-health-wait`. Codex added `9835cd8` on `codex/labcue-launcher-readiness`. The [Linux CI run](https://github.com/HuMaN-OG/LabCue/actions/runs/49515126265) passed the backend/frontend suite with PowerShell stubs and Docker build. Native Windows launch and persistence tests on this follow-up are outstanding.
 
-## Evidence on this branch
+## Evidence on the PR 5 base
 
 | Check | Observed locally |
 | --- | --- |
@@ -35,13 +49,13 @@
 
 Antigravity reported 36 passes with one warning in 75.73 s on Docker Linux hosted by Windows. Eight downloads, cancellation, conflicts, restart persistence and the five-minute run passed on `3b08b9b`. On four additional domain clips each of two expected changes was detected. Its 1 Hz result varied from the Linux run, while both 4 Hz runs recovered 24/26.
 
-A separate 163.37 s, 1080p unlabelled software recording produced 11 detections, 11 nonempty OCR outputs, 53 audible spans and zero of six selected descriptions mixed into the MP4. Antigravity observed poor recognition and missing mathematical symbols. The real recording has not been re-evaluated on this branch. These are observations, not an accuracy score.
+A separate 163.37 s, 1080p unlabelled software recording produced 11 detections, 11 nonempty OCR outputs, 53 audible spans and zero of six selected descriptions mixed into the MP4. Antigravity observed poor recognition and missing mathematical symbols. The real recording has not been re-evaluated on the proposed branches. These are observations, not an accuracy score.
 
 ## Next assignments
 
 1. **Antigravity on Windows**. Fetch both proposed heads. Test each separately against current main and report the exact SHA. For PR 4 verify a conflicting port and a failed build leave the existing container intact. Exercise a custom port, stopped container, unhealthy response, startup timeout, both entry points and data persistence.
 2. **Antigravity on Docker**. Rebuild the analysis branch. Run [the contribution checks](../CONTRIBUTING.md). Confirm the code comment, slide number, operator zoom and the two known OCR limitations. Repeat stale-tab reanalysis and an interrupted job.
-3. **Antigravity on recordings**. Repeat the six-line recording with the same text, voice and selections. Compare fitting disabled and enabled. Check the local paused player, including skip, seek, replay and muted playback. Record mixed lines, player-only lines, missed cues and overlap against reviewed speech separately. See [the protocol](EVALUATION.md).
+3. **Antigravity on recordings**. Repeat the six-line recording with the same text, voice and selections. Compare fitting disabled and enabled. Check the local paused player, including skip, seek, replay and muted playback. Record mixed lines, player-only lines, missed cues and overlap against reviewed speech separately. On the extended branch, download the longer copy and its own VTT. Run the private verification command, listen at each hold and report duration, matching lines and any interrupted or repeated words. See [the protocol](EVALUATION.md).
 4. **Azure owner**. Run the [non-network preflight](AZURE.md) first. Live calls require explicit consent and existing approved resources. Report only sanitized operation results. Leave paid services disabled without authorization.
 5. **Codex**. Recheck remote heads, reviews, CI and branch rules. Resolve reproducible regressions in a focused commit. Keep the follow-up PRs pending independent review and merge authorization.
 
@@ -49,8 +63,8 @@ A separate 163.37 s, 1080p unlabelled software recording produced 11 detections,
 
 **For Antigravity**
 
-> Work on HuMaN-OG/LabCue only. Read issue 3 and docs/HANDOFF.md. Fetch the current integration and Windows PR heads into separate clean worktrees. Preserve local changes. Perform assignments 1 through 4 in order. Use approved local media only. Do not provision, publish or merge. Return a per-SHA PASS, FAIL or BLOCKED verdict with exact commands, test counts, screenshots of synthetic data, before/after narration counts, measured overlap, actual provider status and reproducible defects. Explicitly label any skipped checks.
+> Work only on HuMaN-OG/LabCue. Read AGENTS.md, issue 3 and this handoff. Fetch the current remote PR heads into separate clean worktrees and preserve local changes. First repeat the same six approved lines from the private recording on the extended export branch. Keep the same voice and rate. Compare the standard mix, fit enabled, optional paused player and longer MP4. Check captions, synchronization, cancellation, reopen and restart. Follow docs/EVALUATION.md and run tools/verify_extended.py locally. Report aggregate results only. Then test PR 5 independently on Docker and PR 4 on Windows using the assignments above. Run the non-network Azure preflight. Live calls require explicit consent and existing approved resources. Return a PASS, FAIL or BLOCKED per exact SHA, commands, counts, sanitized defects, screenshots of synthetic data and skipped checks. Do not provision resources, merge, publish media or expose the app.
 
 **For Codex**
 
-> Resume LabCue only. Read AGENTS.md, issue 3, the two open PRs, docs/HANDOFF.md and Antigravity’s newest evidence. Compare each tested SHA to its remote head. Preserve both histories, reproduce failures, implement the smallest justified fixes, rerun the affected suites and update the PRs. Keep offline mode functional. Report outstanding authorization or review requirements before any merge or deployment.
+> Resume HuMaN-OG/LabCue only. Read AGENTS.md, issue 3, the open PRs, docs/HANDOFF.md and Antigravity’s newest per-SHA evidence. Verify the base and head relationships, CI and branch rules. Preserve all review heads. Prioritize any reproducible lost speech, mismatched captions, crash recovery or stale data. Check the private trial results separately from synthetic evidence. Run the affected suites and update GitHub and this handoff. Use the connected GitHub app. Leave admin metadata pending if unavailable. No merge of follow-ups, paid resources or public deployment without explicit authorization.

@@ -31,7 +31,32 @@ Speech comparison uses the best individual phrase intersecting ±4 seconds. It n
 
 The [pause test](../benchmark/pause_fit.json) synthesizes one sentence once (2.86 s here) and tries nine fixed gaps from zero to four seconds. Default placement worked in 3/9. Optional bounded tempo adjustment worked in 5/9 with zero detected overlap. The same sentence is reused, so these are nine windows, not nine independent speech samples. A second measurement of the new WAV is required before mixing. Existing placements and the 250 ms speech margins are retained.
 
-The player can also pause video to read missed lines. They stay out of the MP4 narration count. Check the HTML report or `review.json` for the count actually mixed. The importance-weighted coverage estimate also credits cues believed explained, so it answers a different question.
+The player can also pause video to read missed lines. They stay out of the standard MP4 narration count. Check the HTML report or `review.json` for the count actually mixed. The importance-weighted coverage estimate also credits cues believed explained, so it answers a different question.
+
+## Extended video
+
+A second MP4 costs the viewer more time. It can carry descriptions that the standard timeline would omit. The [dense speech exercise](../benchmark/dense_export.py) replaces the demo soundtrack with repeated local speech, measures audible spans and supplies six scripted descriptions. The longer case cycles through the same lines ten times to exercise 60 cues. These cases evaluate rendering and synchronization. They do not evaluate event detection, ASR, OCR, naturalness or listener comprehension.
+
+| Local synthetic input | Default mix | With tempo fitting | Inserted lines | Matching inserted captions | Longer MP4 | Additional render time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [24 s](../benchmark/dense_export.json) | 0/6 | 0/6 | 6 | 6/6 | 40.542 s | 3.68 s |
+| [300 s](../benchmark/dense_export_long.json) | 0/60 | 0/60 | 60 | 60/60 | 465.417 s | 33.66 s |
+
+The renderer chooses a cut after the changed frame. It looks ahead up to one second, normally stopping at the next event. It avoids splitting existing descriptions, prefers a break between transcript segments and then minimizes local audio energy. It may interrupt a word or delay a hold if another description is still playing. Each saved WAV has at least 125 ms of padding on each side. The source audio stops during the hold. Captions spanning that boundary are split and the same instructor text may appear again when the lesson resumes. This avoids inventing word timestamps.
+
+The [verification tool](../tools/verify_extended.py) decodes both MP4 soundtracks and the saved lines as mono audio at 24 kHz. It compares the samples at their stated times with cosine similarity. In the runs above the lowest inserted waveform similarities were 0.999887 and 0.999876 respectively. After removing the added spans, similarity to the standard track was 0.999694 and 0.999688. A silent comparison yields `null`. A high score cannot prove the text is accurate or the pause is appropriate.
+
+### Check a recording privately
+
+1. Create the standard export, then **Create extended copy**. Find the eight characters beside **Export version**. Keep the original project directory intact.
+2. Run the command below in that checkout. Replace `VERSION` with the displayed value. With a custom native data directory, set `LABCUE_DATA_DIR` in your shell or use `--folder` with the complete version directory containing `review.json`.
+3. Compare the number inserted and the caption matches, and inspect the waveform similarities. Listen to each cut, including any narration already present. Note interrupted words, a wrong held frame, missing audio, skipped selections, misleading captions and obvious level changes. Keep media, paths, identifiers and transcript text private. Share only reviewed summary numbers and sanitized observations.
+
+```sh
+python tools/verify_extended.py --version VERSION
+# For the running Compose service
+docker compose exec labcue python tools/verify_extended.py --version VERSION
+```
 
 ## Independent follow-up
 
@@ -47,6 +72,8 @@ Use [the setup](../README.md#local-setup) and the same fonts. The recorded envir
 LABCUE_BENCHMARK_OUT=/tmp/labcue-result.json python benchmark/run.py
 python benchmark/hash_probe.py
 python benchmark/pause_fit.py
+python benchmark/dense_export.py
+python benchmark/dense_export.py --long
 python tools/long_smoke.py
 ```
 
@@ -54,4 +81,4 @@ python tools/long_smoke.py
 
 - [Adobe Premiere transcript editing](https://helpx.adobe.com/in/premiere/desktop/edit-projects/edit-video-using-text-based-editing/edit-transcripts-using-text-based-editing.html) informed the decision to keep transcript corrections beside playback.
 - [Azure AI Video Indexer search](https://learn.microsoft.com/en-us/azure/azure-video-indexer/video-indexer-search) informed cue search across visible text and nearby speech. LabCue performs this search locally.
-- [W3C guidance on extended audio description](https://www.w3.org/WAI/WCAG22/Understanding/extended-audio-description-prerecorded) informed the optional pause-and-resume player. Automated checks alone cannot establish accessibility conformance.
+- [W3C guidance on extended audio description](https://www.w3.org/WAI/WCAG22/Understanding/extended-audio-description-prerecorded) informed the optional pause-and-resume player and the separate longer version. Automated checks alone cannot establish accessibility conformance.
