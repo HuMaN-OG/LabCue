@@ -432,3 +432,34 @@ def test_catalog_commit_failure_restores_record(api, tmp_path):
     assert draft["revision"] == data["revision"]
     assert api.get("/api/projects/" + data["job"]).json() == data
     assert not list(root.glob("*.tmp"))
+
+
+def test_health_is_unavailable_for_broken_media_or_storage(api):
+    with patch("app.shutil.which", return_value=None):
+        response = api.get("/api/health")
+        assert response.status_code == 503 and not response.json()["ok"]
+    with patch("app.tempfile.NamedTemporaryFile", side_effect=OSError("private path")):
+        response = api.get("/api/health")
+        assert response.status_code == 503 and not response.json()["data_dir_writable"]
+        assert "private path" not in response.text
+
+
+@pytest.mark.parametrize("raw", [b"invalid", b"{}", b'{"streams":[{"codec_type":"video"}]}'])
+def test_malformed_video_metadata_is_a_user_error(api, raw):
+    with patch("media.run") as run:
+        run.return_value.stdout = raw
+        response = api.post("/api/offline", content=b"unreadable")
+        assert response.status_code == 422
+        assert "readable video" in response.json()["detail"]
+
+
+def test_vision_probe_cannot_verify_empty_output(api, monkeypatch):
+    monkeypatch.setenv("LABCUE_CLOUD_CONSENT", "yes")
+    monkeypatch.setenv("LABCUE_VISION_F0_CONFIRMED", "yes")
+    monkeypatch.setenv("AZURE_VISION_ENDPOINT", "https://demo.cognitiveservices.azure.com")
+    monkeypatch.setenv("AZURE_VISION_KEY", "example-fixture-secret")
+    with patch("vision.Vision.read", return_value=[]) as read:
+        response = api.post("/api/azure/test", json={"service": "vision"})
+        read.assert_called_once()
+        assert response.json()["status"] == "unavailable"
+        assert "example-fixture" not in response.text

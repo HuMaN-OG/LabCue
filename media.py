@@ -47,21 +47,25 @@ def prepare(src, root):
             src,
         ]
     )
-    info = json.loads(raw.stdout)
-    streams = info.get("streams", [])
-    video = next(
-        (s for s in streams if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")),
-        None,
-    )
-    if not video or not (0 < video["width"] * video["height"] <= 3840 * 2160):
+    try:
+        info = json.loads(raw.stdout)
+        streams = info.get("streams", [])
+        video = next(s for s in streams if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic"))
+        width, height, index = video["width"], video["height"], video["index"]
+        if not all(type(n) is int for n in (width, height, index)) or index < 0:
+            raise ValueError
+    except (StopIteration, AttributeError, KeyError, ValueError, TypeError):
+        raise MediaError("Choose an MP4 or MOV with a readable video stream.") from None
+    if min(width, height) < 2 or width * height > 3840 * 2160:
         raise MediaError("Choose a video with dimensions up to 8.3 megapixels.")
     try:
         duration = float(info["format"]["duration"])
     except (KeyError, ValueError, TypeError):
         raise MediaError("The video has no readable duration.") from None
-    if not math.isfinite(duration) or not 1 <= duration <= float(os.getenv("LABCUE_MAX_SECONDS", "300")) + 0.06:
-        raise MediaError("Video duration exceeds the configured limit (default 300 seconds).")
-    has_audio = any(s["codec_type"] == "audio" for s in streams)
+    limit = float(os.getenv("LABCUE_MAX_SECONDS", "300"))
+    if not math.isfinite(duration) or not 1 <= duration <= limit + 0.06:
+        raise MediaError(f"Choose a video between 1 and {limit:g} seconds.")
+    has_audio = any(isinstance(s, dict) and s.get("codec_type") == "audio" for s in streams)
     inputs = ["-protocol_whitelist", "file,pipe", "-f", "mov", "-i", src]
     if not has_audio:
         inputs += ["-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono"]

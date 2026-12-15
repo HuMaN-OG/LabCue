@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -428,11 +428,20 @@ def demo_media(name: str):
 
 
 @app.get("/api/health")
-def health():
-    JOBS.mkdir(parents=True, exist_ok=True)
-    writable = os.access(JOBS, os.W_OK)
+def health(response: Response):
+    try:
+        JOBS.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=JOBS) as probe:
+            probe.write(b"ready")
+            probe.flush()
+        writable = True
+    except OSError:
+        writable = False
+    ready = writable and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
+    if not ready:
+        response.status_code = 503
     return {
-        "ok": writable and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe")),
+        "ok": ready,
         "ffmpeg": bool(shutil.which("ffmpeg")),
         "ffprobe": bool(shutil.which("ffprobe")),
         "tesseract": bool(shutil.which("tesseract")),
@@ -531,6 +540,8 @@ def azure_test(req: AzureTestRequest):
                 raise ServiceError("Cloud disabled: confirm consent and Vision F0 tier first.")
             v = Vision(JOBS, use_cache=False)
             lines = v.read(ROOT / "demo/after-2.jpg")
+            if not any(line.strip() for line in lines):
+                raise ServiceError("Vision returned no text for the sample frame.")
             info = {"ocr_lines": len(lines)}
             msg = f"Verified Azure Vision Read on sample frame ({len(lines)} lines)."
             guard.record_check("vision", "connected", msg, info)
