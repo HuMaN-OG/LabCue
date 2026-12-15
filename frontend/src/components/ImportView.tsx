@@ -59,7 +59,10 @@ export const ImportView: React.FC<ImportViewProps> = ({
     };
   }, []);
 
+  const currentFile = useRef<File | null>(null);
   const handleFile = (picked: File | null) => {
+    if (busy) return;
+    currentFile.current = picked;
     setError(null);
     setJob(null);
     setUploadPct(0);
@@ -67,11 +70,12 @@ export const ImportView: React.FC<ImportViewProps> = ({
     setFile(picked);
     if (!picked) return;
     setTitle(picked.name.replace(/\.[^.]+$/, "").slice(0, 120));
+    if (picked.size === 0 || picked.size > maxBytes) return;
     const url = URL.createObjectURL(picked);
     const v = document.createElement("video");
     v.preload = "metadata";
     v.onloadedmetadata = () => {
-      setMeta({ duration: v.duration, width: v.videoWidth, height: v.videoHeight });
+      if (currentFile.current === picked) setMeta({ duration: v.duration, width: v.videoWidth, height: v.videoHeight });
       URL.revokeObjectURL(url);
     };
     v.onerror = () => URL.revokeObjectURL(url);
@@ -79,7 +83,15 @@ export const ImportView: React.FC<ImportViewProps> = ({
   };
 
   const startUpload = async () => {
-    if (!file) return;
+    if (!file || busy) return;
+    if (!file.size) {
+      setError("This video is empty. Choose a different MP4 or MOV.");
+      return;
+    }
+    if (meta && Number.isFinite(meta.duration) && (meta.duration < 1 || meta.duration > maxSeconds + .06)) {
+      setError("Choose a video between 1 and " + maxSeconds + " seconds.");
+      return;
+    }
     if (file.size > maxBytes) {
       setError(`File exceeds limit (${formatBytes(maxBytes)}).`);
       return;
@@ -155,7 +167,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
       <div>
         <h1 className="text-xl font-bold tracking-tight">Import &amp; Analyze Video</h1>
         <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
-          MP4 or MOV up to {formatBytes(maxBytes)} and {Math.round(maxSeconds)}s. Choose offline local processing or verified Azure providers.
+          MP4 or MOV up to {formatBytes(maxBytes)} and {Math.round(maxSeconds)}s. Choose offline local processing or configured Azure providers.
         </p>
       </div>
 
@@ -192,6 +204,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
               <FileVideo className="w-3.5 h-3.5" /> Choose Video File
               <input
                 type="file"
+                disabled={busy}
                 accept=".mp4,.mov,video/mp4,video/quicktime"
                 className="sr-only"
                 onChange={(e) => handleFile(e.target.files?.[0] || null)}
@@ -213,7 +226,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
                     {meta ? ` · ${formatStamp(meta.duration)} · ${meta.width}×${meta.height}` : ""}
                   </div>
                 </div>
-                {meta && meta.duration > maxSeconds && (
+                {meta && meta.duration > maxSeconds + .06 && (
                   <span className="text-[11px] font-semibold inline-flex items-center gap-1" style={{ color: "var(--accent-danger)" }}>
                     <AlertTriangle className="w-3.5 h-3.5" /> Exceeds {maxSeconds}s limit
                   </span>
@@ -398,7 +411,7 @@ export const ImportView: React.FC<ImportViewProps> = ({
           </ol>
 
           {job?.message && (
-            <div className="text-xs px-3 py-2 rounded border" style={{ background: "var(--bg-elevated)", borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}>
+            <div aria-live="polite" className="text-xs px-3 py-2 rounded border" style={{ background: "var(--bg-elevated)", borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}>
               {job.message}
             </div>
           )}

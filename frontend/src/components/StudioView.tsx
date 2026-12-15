@@ -1,3 +1,4 @@
+import { FrameEvidence } from "./FrameEvidence";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -13,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   SkipBack,
   SkipForward,
   Subtitles,
@@ -37,6 +39,8 @@ interface StudioViewProps {
   cloudStatus: CloudStatus | null;
   voice: string;
   rate: number;
+  fitPauses: boolean;
+  onFitPauses: (fit: boolean) => void;
   onVoiceChange: (v: string) => void;
   onRateChange: (r: number) => void;
   onUpdateCues: (cues: Cue[], markDirty?: boolean) => void;
@@ -66,6 +70,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
   rate,
   onVoiceChange,
   onRateChange,
+  fitPauses,
+  onFitPauses,
   onUpdateCues,
   onSaveReview,
   onCreateCue,
@@ -94,7 +100,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
   const [waveform, setWaveform] = useState<WaveformResponse | null>(null);
   const [selectedCueId, setSelectedCueId] = useState<number | null>(null);
-  const [filterStatus, setFilterStatus] = useState<"all" | ReviewStatus | "conflicts">("all");
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [filterStatus, setFilterStatus] = useState<"all" | ReviewStatus | "conflicts" | "uncertain">("all");
+  const [zoomEvidence, setZoomEvidence] = useState(false);
   const [compareMode, setCompareMode] = useState<"side" | "after" | "before">("side");
 
   const [previewInfo, setPreviewInfo] = useState<Record<number, { duration: number; provider: string; url: string; key: string }>>({});
@@ -110,6 +119,10 @@ export const StudioView: React.FC<StudioViewProps> = ({
   useEffect(() => {
     setUseDescribed(false);
     setCurrentTime(0);
+    setFilterStatus("all");
+    setQuery("");
+    setSearchOpen(false);
+    setZoomEvidence(false);
     setPlaying(false);
     setVideoError(null);
     setRegenConfirm(null);
@@ -158,7 +171,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     const estLen = preview ? preview.duration : Math.max(1.2, cue.text.trim().split(/\s+/).length / 2.6);
     const inSpeech = protectedSpans.some((s) => cue.at >= s.start - 0.2 && cue.at <= s.end + 0.2);
     if (inSpeech) {
-      return `Cue marker falls near active speech; scheduler will defer up to 8s or keep text-only if no ${estLen.toFixed(1)}s gap fits.`;
+      return `Cue marker falls near active speech. The scheduler will defer up to 8s or keep text-only if no ${estLen.toFixed(1)}s gap fits.`;
     }
     if (cue.at + estLen > project.duration) {
       return `Estimated narration (${estLen.toFixed(1)}s) extends past video end.`;
@@ -168,19 +181,26 @@ export const StudioView: React.FC<StudioViewProps> = ({
 
   const filteredCues = useMemo(() => {
     if (!project) return [];
+    const term = query.trim().toLowerCase();
     return project.cues.filter((c) => {
+      if (term) {
+        const speech = project.phrases.filter(p => p.end >= c.at - 4 && p.start <= c.at + 4).map(p => p.text);
+        const context = [c.text, ...c.ocr_after ?? [], ...c.ocr_before ?? [], ...speech];
+        if (!context.some(line => line.toLowerCase().includes(term))) return false;
+      }
       if (filterStatus === "all") return true;
+      if (filterStatus === "uncertain") return c.alignment_confidence === "limited" || c.classification === "uncertain";
       if (filterStatus === "conflicts") return Boolean(getConflictInfo(c));
       return (c.review_status || "pending") === filterStatus;
     });
-  }, [project?.cues, project?.phrases, project?.busy, filterStatus, previewInfo, rate, voice]);
+  }, [project?.cues, project?.phrases, project?.busy, filterStatus, query, previewInfo, rate, voice]);
 
   const activeCue = useMemo(() => {
     if (!project) return null;
-    return project.cues.find((c) => c.id === selectedCueId) ?? project.cues[0] ?? null;
-  }, [project?.cues, selectedCueId]);
+    return filteredCues.find((c) => c.id === selectedCueId) ?? filteredCues[0] ?? null;
+  }, [filteredCues, selectedCueId]);
 
-  const activeIndex = project ? project.cues.findIndex((c) => c.id === activeCue?.id) : -1;
+  const activeIndex = project ? filteredCues.findIndex((c) => c.id === activeCue?.id) : -1;
 
   const seekTo = (t: number) => {
     const v = videoRef.current;
@@ -221,14 +241,14 @@ export const StudioView: React.FC<StudioViewProps> = ({
         updateCueField(activeCue.id, { review_status: "approved" });
       } else if (e.key.toLowerCase() === "r" && activeCue) {
         updateCueField(activeCue.id, { review_status: "rejected" });
-      } else if (e.key === "]" && project.cues.length) {
-        const next = project.cues[Math.min(project.cues.length - 1, activeIndex + 1)];
+      } else if (e.key === "]" && filteredCues.length) {
+        const next = filteredCues[Math.min(filteredCues.length - 1, activeIndex + 1)];
         if (next) {
           setSelectedCueId(next.id);
           seekTo(next.at);
         }
-      } else if (e.key === "[" && project.cues.length) {
-        const prev = project.cues[Math.max(0, activeIndex - 1)];
+      } else if (e.key === "[" && filteredCues.length) {
+        const prev = filteredCues[Math.max(0, activeIndex - 1)];
         if (prev) {
           setSelectedCueId(prev.id);
           seekTo(prev.at);
@@ -237,7 +257,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [project, currentTime, activeCue, activeIndex, saving, rendering, useDescribed]);
+  }, [project, currentTime, activeCue, activeIndex, filteredCues, saving, rendering, useDescribed]);
 
   if (!project) {
     return (
@@ -574,6 +594,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   {project.cues.length} total · {approvedCount} approved
                 </span>
               </div>
+              <div className="flex items-center gap-1">
+              <button type="button" className="cursor-pointer rounded p-1.5" aria-label="Search cues"
+                aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}>
+                <Search className="w-3.5 h-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -585,7 +610,19 @@ export const StudioView: React.FC<StudioViewProps> = ({
               >
                 <Plus className="w-3 h-3" /> Add Cue
               </button>
+              </div>
             </div>
+
+            {searchOpen && (
+              <div className="flex items-center gap-2 text-[11px]">
+                <input autoFocus type="search" className="min-w-0 flex-1 rounded px-2 py-1 border"
+                  style={{background: "var(--bg-canvas)", borderColor: "var(--border-strong)"}}
+                  aria-label="Find cue text, OCR or nearby speech" placeholder="Find text, OCR or nearby speech"
+                  value={query} onChange={e => setQuery(e.target.value)}
+                  onKeyDown={e => { if (e.key === "Escape") {setQuery(""); setSearchOpen(false);} }} />
+                <span aria-live="polite">{filteredCues.length} found</span>
+              </div>
+            )}
 
             {showAddCue && (
               <form
@@ -595,6 +632,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
                   try {
                     if (!(await onCreateCue(currentTime, newCueText))) return;
                     setShowAddCue(false);
+                    setFilterStatus("all");
+                    setQuery("");
                     setNewCueText("");
                   } finally {
                     setCreatingCue(false);
@@ -629,10 +668,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
             )}
 
             <div className="flex flex-wrap gap-1">
-              {(["all", "pending", "approved", "rejected", "conflicts"] as const).map((st) => (
+              {(["all", "pending", "approved", "rejected", "conflicts", "uncertain"] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
+                  aria-pressed={filterStatus === st}
                   onClick={() => setFilterStatus(st)}
                   className="px-2 py-0.5 rounded text-[11px] font-medium capitalize cursor-pointer border"
                   style={{
@@ -641,7 +681,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     color: filterStatus === st ? "var(--text-primary)" : "var(--text-secondary)",
                   }}
                 >
-                  {st}
+                  {st.charAt(0).toUpperCase() + st.slice(1)}
                 </button>
               ))}
             </div>
@@ -679,7 +719,8 @@ export const StudioView: React.FC<StudioViewProps> = ({
             })}
             {!filteredCues.length && (
               <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                No cues match filter.
+                No matching cues.{" "}
+                <button className="cursor-pointer underline" onClick={() => { setQuery(""); setFilterStatus("all"); }}>Clear filters</button>
               </span>
             )}
           </div>
@@ -715,7 +756,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       type="button"
                       disabled={activeIndex <= 0}
                       onClick={() => {
-                        const p = project.cues[activeIndex - 1];
+                        const p = filteredCues[activeIndex - 1];
                         if (p) {
                           setSelectedCueId(p.id);
                           seekTo(p.at);
@@ -729,9 +770,9 @@ export const StudioView: React.FC<StudioViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={activeIndex < 0 || activeIndex >= project.cues.length - 1}
+                      disabled={activeIndex < 0 || activeIndex >= filteredCues.length - 1}
                       onClick={() => {
-                        const n = project.cues[activeIndex + 1];
+                        const n = filteredCues[activeIndex + 1];
                         if (n) {
                           setSelectedCueId(n.id);
                           seekTo(n.at);
@@ -758,6 +799,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                           <button
                             key={m}
                             type="button"
+                            aria-pressed={compareMode === m}
                             onClick={() => setCompareMode(m)}
                             className="px-1.5 py-0.5 rounded capitalize border cursor-pointer"
                             style={{
@@ -771,14 +813,16 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       </div>
                     </div>
 
+                    {activeCue.region && (
+                      <button type="button" className="text-xs font-semibold underline underline-offset-2 cursor-pointer"
+                        aria-pressed={zoomEvidence} onClick={() => setZoomEvidence(!zoomEvidence)}>
+                        {zoomEvidence ? "Show full frames" : "Zoom to change"}
+                      </button>
+                    )}
                     <div className={compareMode === "side" ? "grid grid-cols-2 gap-2" : ""}>
                       {(compareMode === "side" || compareMode === "before") && (
                         <figure className="rounded border overflow-hidden" style={{ borderColor: "var(--border-subtle)" }}>
-                          <img
-                            src={`/api/${project.job}/media/${activeCue.before}`}
-                            alt={`Before frame for cue ${activeCue.id}`}
-                            className="w-full aspect-video object-cover"
-                          />
+                          <FrameEvidence job={project.job} cue={activeCue} side="before" zoom={zoomEvidence} />
                           <figcaption className="px-2 py-0.5 text-[10px]" style={{ color: "var(--text-muted)", background: "var(--bg-canvas)" }}>
                             Before
                           </figcaption>
@@ -786,11 +830,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       )}
                       {(compareMode === "side" || compareMode === "after") && (
                         <figure className="rounded border overflow-hidden" style={{ borderColor: "var(--accent-primary)" }}>
-                          <img
-                            src={`/api/${project.job}/media/${activeCue.after}`}
-                            alt={`After frame for cue ${activeCue.id}`}
-                            className="w-full aspect-video object-cover"
-                          />
+                          <FrameEvidence job={project.job} cue={activeCue} side="after" zoom={zoomEvidence} />
                           <figcaption className="px-2 py-0.5 text-[10px]" style={{ color: "var(--accent-primary)", background: "var(--bg-canvas)" }}>
                             After ({formatStamp(activeCue.at)})
                           </figcaption>
@@ -810,6 +850,18 @@ export const StudioView: React.FC<StudioViewProps> = ({
                       {activeCue.provider || "authored"}
                     </span>
                   </div>
+                  {activeCue.alignment_confidence === "limited" && (
+                    <p className="font-semibold" style={{ color: "var(--accent-warn)" }}>Limited evidence · check the frames and speech</p>
+                  )}
+                  {activeCue.withheld_suggestion && !activeCue.text && (
+                    <div className="space-y-1">
+                      <p>{activeCue.withheld_reason} The suggestion is still available for review.</p>
+                      <button type="button" className="cursor-pointer font-bold underline" onClick={() =>
+                        updateCueField(activeCue.id, { text: activeCue.withheld_suggestion!, review_status: "pending" })}>
+                        Use suggestion
+                      </button>
+                    </div>
+                  )}
                   {activeCue.evidence_summary?.length ? (
                     <ul className="space-y-0.5 list-disc pl-4" style={{ color: "var(--text-secondary)" }}>
                       {activeCue.evidence_summary.map((line, i) => (
@@ -854,6 +906,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
                 </div>
 
                 {/* Conflict Warning */}
+                {activeCue.text.trim() && project.cues.some(other =>
+                  other.id !== activeCue.id && other.review_status !== "rejected" && Math.abs(other.at - activeCue.at) <= 8 &&
+                  other.text.trim().toLowerCase() === activeCue.text.trim().toLowerCase()) && (
+                  <p className="text-xs" style={{color: "var(--accent-warn)"}}>A nearby cue has the same line. Check for repeated narration.</p>
+                )}
                 {getConflictInfo(activeCue) && (
                   <div
                     className="rounded-md border p-2.5 text-[11px] flex items-start gap-2"
@@ -963,7 +1020,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
               </>
             ) : (
               <div className="text-xs text-center py-8" style={{ color: "var(--text-muted)" }}>
-                No cues detected. Click <strong>+ Add Cue</strong> to author one at the current playhead.
+                {project.cues.length ? "Choose a different filter to inspect more cues." : "No cues detected. Select Add Cue to capture the current frame."}
               </div>
             )}
           </div>
@@ -1000,6 +1057,11 @@ export const StudioView: React.FC<StudioViewProps> = ({
               </label>
             </div>
 
+            <label className="flex items-center gap-2 cursor-pointer text-[11px]">
+              <input type="checkbox" checked={fitPauses} disabled={saving || rendering}
+                onChange={e => onFitPauses(e.target.checked)} />
+              Fit short pauses · up to 20% faster, capped at 1.5×
+            </label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -1043,7 +1105,7 @@ export const StudioView: React.FC<StudioViewProps> = ({
         latestExport={project.latest_export}
         selectedCueId={activeCue?.id ?? null}
         onSeek={seekTo}
-        onSelectCue={setSelectedCueId}
+        onSelectCue={(id) => { setFilterStatus("all"); setQuery(""); setSelectedCueId(id); }}
         onMoveCue={(id, at) => updateCueField(id, { at })}
       />
     </div>

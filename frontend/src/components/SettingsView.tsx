@@ -33,12 +33,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [health, setHealth] = useState<HealthInfo | null>(null);
 
+  const [problem, setProblem] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    api.health().then(setHealth).catch(() => setHealth(null));
-  }, []);
+    setProblem(false);
+    api.health().then(setHealth).catch(() => setProblem(true));
+  }, [attempt]);
 
   return (
-    <div className="p-6 max-w-4xl mx-auto space-y-6">
+    <div className="p-3 md:p-6 max-w-4xl mx-auto space-y-6">
       <div>
         <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
           <Settings2 className="w-5 h-5" style={{ color: "var(--accent-primary)" }} />
@@ -60,6 +63,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="inline-flex gap-2">
             <button
               type="button"
+              aria-pressed={theme === "dark"}
               onClick={() => onThemeChange("dark")}
               className="px-3 py-1.5 rounded border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               style={{
@@ -72,6 +76,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={theme === "light"}
               onClick={() => onThemeChange("light")}
               className="px-3 py-1.5 rounded border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               style={{
@@ -126,7 +131,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ["Data Dir Writable", health.data_dir_writable],
             ].map(([label, ok]) => (
               <div key={String(label)} className="p-2.5 rounded border flex items-center justify-between" style={{ background: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}>
-                <span>{label}</span>
+                <span>{label}<span className="sr-only">{ok ? " available" : " unavailable"}</span></span>
                 {ok ? (
                   <CheckCircle2 className="w-4 h-4" style={{ color: "var(--accent-primary)" }} />
                 ) : (
@@ -134,6 +139,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 )}
               </div>
             ))}
+          </div>
+        ) : problem ? (
+          <div role="alert" className="text-xs">Could not reach the local server.{" "}
+            <button className="underline cursor-pointer" onClick={() => setAttempt(v => v+1)}>Retry</button>
           </div>
         ) : (
           <div className="text-xs" style={{ color: "var(--text-muted)" }}>Checking runtime health…</div>
@@ -148,9 +157,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </h2>
         <div className="grid sm:grid-cols-2 gap-2 text-xs">
           {SHORTCUTS.map(([keys, desc]) => (
-            <div key={keys} className="flex items-center justify-between gap-2 p-2 rounded border" style={{ background: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}>
+            <div key={keys} className="min-w-0 flex flex-wrap items-center justify-between gap-2 p-2 rounded border" style={{ background: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}>
               <span style={{ color: "var(--text-secondary)" }}>{desc}</span>
-              <kbd className="font-mono-tech text-[11px] px-2 py-0.5 rounded border shrink-0" style={{ background: "var(--bg-elevated)", borderColor: "var(--border-strong)" }}>
+              <kbd className="font-mono-tech text-[11px] px-2 py-0.5 rounded border max-w-full whitespace-normal" style={{ background: "var(--bg-elevated)", borderColor: "var(--border-strong)" }}>
                 {keys}
               </kbd>
             </div>

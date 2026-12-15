@@ -21,6 +21,13 @@ export interface Cue {
   before?: string;
   after?: string;
   changed_fraction?: number;
+  detection_method?: "local_strokes" | "global_ssim";
+  alignment_confidence?: "limited" | "supported";
+  withheld_suggestion?: string;
+  withheld_reason?: string;
+  available_seconds?: number;
+  pause_audio?: string;
+  tempo_multiplier?: number;
   structural_similarity?: number;
   region?: [number, number, number, number];
   importance?: number;
@@ -76,6 +83,8 @@ export interface ProjectData {
   latest_export?: ExportVersion;
   scheduler?: {
     method: string;
+    fit_pauses?: boolean;
+    original_narrated?: number;
     detected_speech_overlap_seconds: number;
   };
 }
@@ -172,6 +181,12 @@ export interface JobProgress {
 export interface EvaluationData {
   benchmark: {
     fixture_type: string;
+    previous?: { f1: number | null; tp: number; fp: number; fn: number };
+    additional?: {
+      clips: Array<{ case: string; ocr?: {expected: string; observed: string[]; exact_line: boolean} }>;
+      enhanced: { tp: number; fp: number; fn: number };
+      ocr_full_line?: { matched: number; expected: number };
+    };
     limitations?: string;
     tolerance_seconds: number;
     clips: Array<{
@@ -183,7 +198,9 @@ export interface EvaluationData {
       enhanced_times: number[];
       baseline: { tp: number; fp: number; fn: number };
       enhanced: { tp: number; fp: number; fn: number };
-      seconds: number;
+      seconds?: number;
+      enhanced_seconds?: number;
+      previous?: { tp: number; fp: number; fn: number };
     }>;
     baseline: { tp: number; fp: number; fn: number; precision: number | null; recall: number | null; f1: number | null };
     enhanced: { tp: number; fp: number; fn: number; precision: number | null; recall: number | null; f1: number | null };
