@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 import engine
 import exports
+import extended
 import media
 import storage
 from azure_services import SUPPORTED_VOICES, Azure, ServiceError, availability, missing
@@ -87,6 +88,9 @@ def record(folder):
 
 
 def public(folder, data):
+    latest = data.get("latest_export")
+    if latest and re.fullmatch("[0-9a-f]{32}", latest["version"]):
+        data = {**data, "latest_export": {**latest, "extended_ready": extended.ready(folder / latest["version"])}}
     return {k: v for k, v in data.items() if k != "busy"} | {
         "job": folder.name,
         "revision": data.get("revision", 0),
@@ -785,15 +789,14 @@ def export(job: str, selection: Selection):
         slots.release()
 
 
-@app.post("/api/{job}/render-async")
-def export_async(job: str, selection: Selection):
-    folder = find_job(job)
+def _queue_export(job, prepare, message):
+    """Reserve the media slot before validation and keep it until publication."""
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "A media processing job is busy. Try again shortly.")
     def worker():
         try:
-            res = render(folder, selection.cues, voice=selection.voice, rate=selection.rate, job_id=job_id, fit_pauses=selection.fit_pauses)
-            _set_job_state(job_id, status="completed", stage="ready", step=4, total_steps=4, message="Export ready", project_id=folder.name, result=res)
+            res = process(job_id)
+            _set_job_state(job_id, status="completed", stage="ready", step=4, total_steps=4, message=message, project_id=folder.name, result=res)
         except BaseException as exc:
             cancelled = _is_cancelled(job_id)
             _set_job_state(
@@ -808,7 +811,8 @@ def export_async(job: str, selection: Selection):
 
     job_id = uuid.uuid4().hex
     try:
-        _validate_selection(folder, selection)
+        folder = find_job(job)
+        process = prepare(folder)
         _set_job_state(job_id, status="queued", stage="queued", step=0, total_steps=4,
                        message="Queued for rendering", project_id=folder.name)
         threading.Thread(target=worker, daemon=True).start()
@@ -817,6 +821,52 @@ def export_async(job: str, selection: Selection):
         _discard_job(job_id)
         raise
     return {"job_id": job_id, "project_id": folder.name, "status": "queued"}
+
+
+@app.post("/api/{job}/render-async")
+def export_async(job: str, selection: Selection):
+    def prepare(folder):
+        _validate_selection(folder, selection)
+        return lambda job_id: render(folder, selection.cues, voice=selection.voice, rate=selection.rate,
+                                     job_id=job_id, fit_pauses=selection.fit_pauses)
+
+    return _queue_export(job, prepare, "Export ready")
+
+
+@app.post("/api/{job}/exports/{version}/extend")
+def extend_export(job: str, version: str, revision: int):
+    def prepare(folder):
+        data = record(folder)
+        _check_revision(data, revision)
+        latest = data.get("latest_export")
+        if not re.fullmatch("[0-9a-f]{32}", version) or not latest or version != latest["version"]:
+            raise HTTPException(409, "Reopen the current export before making a longer copy.")
+        root = folder / version
+        if not extended.ready(root):
+            extended.validate(root, latest)
+
+        def process(job_id):
+            def progress(step, message):
+                if _is_cancelled(job_id):
+                    raise media.MediaError("Extended export cancelled.")
+                _set_job_state(job_id, status="running", stage="extending", step=step, message=message)
+
+            return extended.build(root, data, progress)
+
+        return process
+
+    return _queue_export(job, prepare, "Extended copy ready")
+
+
+@app.get("/api/{job}/exports/{version}/extended/{name}")
+def extended_file(job: str, version: str, name: str):
+    folder = find_job(job)
+    if not re.fullmatch("[0-9a-f]{32}", version) or name not in extended.FILES:
+        raise HTTPException(404)
+    root = folder / version
+    if not (root / "review.json").is_file() or not extended.ready(root):
+        raise HTTPException(404)
+    return FileResponse(root / "extended" / name)
 
 
 @app.get("/api/{job}/exports/{version}/{name}")
