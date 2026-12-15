@@ -1,29 +1,31 @@
-# Deployment Readiness & Security Model
+# Deployment decision
 
-LabCue runs stateful, CPU-bound FFmpeg, OpenCV, and OCR subprocesses alongside local SQLite/JSON storage. Do not deploy it to short-timeout serverless functions (such as standard Vercel Serverless or AWS Lambda) or expose the unauthenticated local workspace directly to the public internet.
+**Use local Docker Compose for the AI-901 demonstration.** LabCue processes untrusted media with native tools, stores project data on disk and coordinates a single worker. No public service has been deployed. The current app has no user authentication.
 
-## Recommended Local Execution
+| Option | Cost drivers | Suitability today |
+| --- | --- | --- |
+| Existing Windows or Linux computer with Docker | CPU, free disk space and power on existing hardware. No provider calls needed. | Best fit for the portfolio demo. Keep the host binding at `127.0.0.1`. |
+| Single private Linux VM with persistent block storage | Runtime, disks, backups, network traffic and optional AI usage. Size from measured CPU and disk usage on representative recordings. | Plausible for one supervised reviewer. Require restricted network access and an authenticated tunnel. Preserve a local filesystem for SQLite and use secure backups. |
+| Azure Container Apps with separate durable services | Container execution, ingress requests, media storage, database, queue, logs, egress and AI calls. | Future option for intermittent shared use. Requires durable workers, shared coordination, user isolation and replacing the current storage layer. |
 
-Use `docker-compose.yml` or `Start-LabCue.cmd`:
+Compare regional rates and the account’s remaining allowance before provisioning. Consumption scaling can reduce idle compute charges. Storage, external services and active processing have their own costs. No spend estimate or availability guarantee is implied.
 
-```sh
-docker compose up --build
-```
+## Private demo checklist
 
-- Binds strictly to `127.0.0.1:8000` (not `0.0.0.0` on the host network).
-- Persists SQLite catalog, project JSON, uploaded videos, and exports in the `labcue-data` volume (`/app/data`).
-- Runs inside the container as non-root user `labcue` with an active `/api/health` Docker health check.
+1. Use a trusted, updated host. Keep the sample offline with `LABCUE_CLOUD_CONSENT=no` and an empty cloud configuration.
+2. Run `docker compose up --build`. The image runs as `labcue`. The host exposes only loopback port 8000 by default. Check [runtime health](http://127.0.0.1:8000/api/health). A failing write probe or missing FFmpeg or FFprobe returns HTTP 503. Inspect optional ASR and OCR separately.
+3. Import the synthetic demo, review a cue, preview its voice and generate the eight files. Restart the service with the same volume and reopen the project.
+4. Keep one instance and one Uvicorn worker. The media slot, running threads and job map are process-local. Interrupted jobs require a deliberate retry.
+5. Back up the entire data volume while the app is stopped. Restore to a separate test volume before relying on the backup. Follow the [retention checklist](../SECURITY.md). For rollback keep the previous image and a matching data backup.
 
-## Cloud Container Hosting (Azure Container Apps / Azure App Service)
+## Before hosted access
 
-If deploying a shared demonstration instance to **Azure Container Apps** or **Azure App Service for Containers**:
+**Storage**. The catalog and usage database use SQLite WAL. Use a filesystem local to one host. Mounting a network share such as Azure Files for these databases is unsuitable. For distributed instances, move project metadata, revisions and quota reservations into a transactional database. Use private object storage for media and short-lived authorized downloads.
 
-1. **Compute & Timeouts**: Allocate at least 2 vCPU and 4 GiB RAM per replica so 720p H.264 normalization and 4 Hz OpenCV decoding stay responsive; configure ingress timeouts >= 120s (though `/api/jobs/analyze` and `/api/{job}/render-async` already decouple heavy work into background threads).
-2. **Persistent Storage**: Mount Azure Files (`/app/data`) if multi-restart persistence is needed; otherwise treat ephemeral container storage as session-scoped and enforce retention cleanup.
-3. **Access Control & Abuse Prevention** (required before public exposure):
-   - Enable Microsoft Entra ID Easy Auth (App Service / Container Apps built-in authentication) or an authenticating reverse proxy; LabCue itself is single-user by design.
-   - Update `TrustedHostMiddleware` allowed hosts in `app.py` via an explicit environment allowlist for the assigned custom/container FQDN.
-   - Keep `LABCUE_MAX_BYTES` (default 200 MiB) and `LABCUE_MAX_SECONDS` (default 300s) bounded, and enforce per-IP upload rate limits at Azure Front Door / reverse proxy.
-4. **Azure Cost Controls**:
-   - Store `AZURE_SPEECH_KEY`, `AZURE_OPENAI_API_KEY`, and `AZURE_VISION_KEY` in Azure Key Vault / Container App Secrets (never in container images or `.env` in Git).
-   - Keep `LABCUE_FOUNDRY_APPROVED=no` unless metered vision inference budget is explicitly approved.
+**Access**. Add authenticated identity, project-level authorization on every route, scoped worker credentials, TLS, an explicit trusted host and proxy configuration, request limits, quotas per user and account, and deletion controls. Keep credentials in a secret store. Test two accounts with overlapping activity before admitting users.
+
+**Processing**. Separate request handling from queued media work. Persist job ownership, progress and cancellation with leases. Make retries idempotent, especially for paid calls. Bound runtime, memory, disk and concurrency. Exercise worker restarts, disk exhaustion, failed media probes, provider rejection and restore from backups.
+
+**Evidence**. Validate a fresh deployment with the offline suite and an approved recording. Publish only sanitized counts and synthetic screenshots. Continue to require reviewer inspection for accessibility claims.
+
+[SQLite WAL constraints](https://sqlite.org/wal.html) · [Azure Container Apps billing](https://learn.microsoft.com/azure/container-apps/billing) · [Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/)
