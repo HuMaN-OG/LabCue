@@ -5,9 +5,10 @@ LabCue is intended for one trusted reviewer on a local machine. Anyone who can a
 ## Data and retention
 
 - Uploads are counted as they arrive. The default limits are 200 MiB and 300 seconds. FFprobe validates the MOV family and video dimensions. Normalized videos are bounded to 1280×720, with local audio extraction.
-- The working directory defaults to `data/` or `/app/data` inside Docker. It can contain normalized videos, evidence images, waveform data, transcripts, user text, preview audio, versioned exports, player-only WAVs, job snapshots and provider responses. Protect it as sensitive data.
+- The working directory defaults to `data/` or `/app/data` inside Docker. It can contain normalized videos, evidence images, waveform data, transcripts, user text, preview audio, versioned exports, saved narration WAVs, extended video and caption files, job snapshots and provider responses. Protect it as sensitive data.
 - Saved projects remain until deleted. New exports can coexist with previous versions. There is no automatic expiry. Monitor free space and remove unused projects from **Projects** after saving any wanted files.
 - Deleting a project removes its workspace, catalog entry and matching job records and clears the shared provider cache. Monthly quota usage is preserved. Copies, downloaded files and backups have their own retention. File deletion does not guarantee secure erasure.
+- Extended rendering uses local scratch space for decoded audio and a second video. Estimate temporary PCM space as 192 kB multiplied by the sum of both durations in seconds. Allow additional space for individual lines and compressed files. Cancellation takes effect between media steps. The next attempt for the same version removes its abandoned `.extended-work` directory.
 - A crash can leave partial folders or media. Stop the service, back up the volume and reconcile records against the project catalog and job states before cleaning abandoned files. Never remove the active SQLite files or reset the quota database to recover space.
 
 ## Cloud handling

@@ -113,6 +113,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cues, voice, rate, revision, fit_pauses: fitPauses }),
     }),
+  extendExport: (job: string, version: string, revision: number) =>
+    apiJson<{ job_id: string }>(`/api/${job}/exports/${version}/extend?revision=${revision}`, { method: "POST" }),
   jobStatus: (jobId: string) => apiJson<JobProgress>(`/api/jobs/${jobId}`),
   cancelJob: (jobId: string) => apiJson<JobProgress>(`/api/jobs/${jobId}/cancel`, { method: "POST" }),
   uploadWithProgress: (

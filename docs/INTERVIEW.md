@@ -2,7 +2,7 @@
 
 ## A 30-second explanation
 
-A tutor can say “change this condition” while switching a less-than sign to a greater-than sign. A listener may miss which condition changed. LabCue detects the visual edit, compares it with the instructor’s speech and shows a reviewer the before and after frames. The reviewer can approve a clearer sentence. LabCue measures the recorded sentence before placing it in a pause. When the lesson is too dense, the player can pause to read it.
+A tutor can say “change this condition” while switching a less-than sign to a greater-than sign. A listener may miss which condition changed. LabCue detects the visual edit, compares it with the instructor’s speech and shows a reviewer the before and after frames. The reviewer can approve a clearer sentence. LabCue measures the recorded sentence before placing it in a pause. When the lesson is too dense, the player can pause to read it or I can export a longer video with synchronized captions.
 
 ## A two-minute demonstration
 
@@ -31,7 +31,7 @@ Word count cannot predict exact speech duration. The default scheduler measures 
 
 **What can zero overlap hide?**
 
-An older run placed zero out of six approved lines and still reported zero overlap. Check the numerator, denominator and actual audio. Extra descriptions heard during paused playback are recorded separately.
+An older run placed zero out of six approved lines and still reported zero overlap. Check the numerator, denominator and actual audio. If a line is missing, play the extra audio in the comparison player or render the longer copy. The longer video pauses the picture and source audio together. Its extra seconds are the cost of including the missed lines. Show both durations alongside the spoken counts.
 
 **Which Azure services ran?**
 

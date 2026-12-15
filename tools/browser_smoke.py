@@ -175,6 +175,39 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True, axe_path=
         page.get_by_role("button", name="Described", exact=True).click()
         page.screenshot(path=str(shot_dir / "05-exports.png"), full_page=True)
 
+        # The longer version must use the saved audio and keep all original links.
+        if axe_path:
+            from accessibility import check_copy
+            page.evaluate(Path(axe_path).read_text(encoding="utf8"))
+            check_copy(page, "Create extended copy")
+        page.get_by_role("button", name="Create extended copy").click()
+        page.get_by_role("button", name="Extended", exact=True).click(timeout=60000)
+        assert not pause_option.count()
+        assert len(starts) == 1
+        assert page.locator("a[download]").count() == 11
+        assert page.locator("video track").get_attribute("src").endswith("/extended/extended.vtt")
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("extended.mp4", "extended.vtt", "timing.json"):
+                with page.expect_download() as artifact:
+                    page.locator(f'a[download="{name}"]').click()
+                assert artifact.value.suggested_filename == name
+                artifact.value.save_as(Path(tmp) / name)
+            timing = json.loads((Path(tmp) / "timing.json").read_text("utf8"))
+            assert timing["standard_lines"] == 1 and timing["extended_lines"] == 2
+            assert (Path(tmp) / "extended.mp4").read_bytes()[4:8] == b"ftyp"
+            assert "A download confirmation appears." in (Path(tmp) / "extended.vtt").read_text("utf8")
+        page.locator("video").evaluate("v => {v.currentTime=23.5; return v.play()}")
+        page.wait_for_function("document.querySelector('video').currentTime > 24")
+        page.locator("video").evaluate("v => v.pause()")
+        page.set_viewport_size({"width": 1440, "height": 1130})
+        page.locator("main").evaluate("e => e.scrollTop=0")
+        page.wait_for_timeout(300)
+        page.screenshot(path=str(shot_dir / "15-extended-copy.png"))
+        page.set_viewport_size({"width": 1440, "height": 900})
+
+        if axe_path:
+            check_copy(page, "Completed extended copy")
+            print("Extended export passed 4 additional axe scans and 10 width checks.")
         # 8. Refresh & Reopen from Project Library
         page.reload(wait_until="networkidle")
         page.get_by_role("button", name="Launch Studio").first.click()
@@ -185,6 +218,10 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True, axe_path=
 
         page.locator("summary").filter(has_text="Instructor Transcript").click()
         assert page.get_by_label("Transcript segment 1", exact=True).input_value() == "Isolate the entries that need review."
+
+        page.get_by_role("button", name="View Exports").click()
+        page.get_by_role("link", name="Extended MP4", exact=True).wait_for()
+        assert page.locator("a[download]").count() == 11
 
         # 9. Upload a different/sample video in Import view
         if test_upload:

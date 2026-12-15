@@ -3,6 +3,24 @@
 from pathlib import Path
 
 
+def violations(page):
+    return page.evaluate("""async () => (await axe.run(document, {
+          runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}
+        })).violations.map(v => [v.id, v.nodes.map(node => node.target)])""")
+
+
+def check_copy(page, label):
+    for width in (320, 390, 768, 1024, 1440):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(150)
+        assert page.evaluate("""() => [document.documentElement, document.body,
+            document.querySelector('main'), document.querySelector('section[aria-label="Extended copy"]')]
+            .every(el => el && el.scrollWidth <= el.clientWidth + 1)"""), (label, width)
+        if width in (390, 1440):
+            issues = violations(page)
+            assert not issues, (label, width, issues)
+
+
 def check_views(browser, base_url, axe_path):
     if not base_url.startswith("http://127.0.0.1:"):
         raise ValueError("Use a disposable local server for accessibility checks.")
@@ -17,9 +35,7 @@ def check_views(browser, base_url, axe_path):
 
     def scan(label):
         nonlocal scans
-        issues = page.evaluate("""async () => (await axe.run(document, {
-          runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}
-        })).violations.map(v => [v.id, v.nodes.map(node => node.target)])""")
+        issues = violations(page)
         if issues:
             failures.append((label, issues))
         scans += 1
