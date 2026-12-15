@@ -72,6 +72,8 @@ def write(root, data, placed):
         + escape(data["title"])
         + "</h1><h2>Coverage estimate (not certification)</h2><pre>"
         + escape(json.dumps(report["coverage"], indent=2))
+        + "</pre><h2>Narration in the MP4</h2><pre>"
+        + escape(json.dumps(report.get("scheduler", {}), indent=2))
         + "</pre><h2>Accessible transcript</h2><pre>"
         + escape("\n".join(text))
         + "</pre></html>",

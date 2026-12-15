@@ -24,7 +24,7 @@ import media
 import storage
 from azure_services import SUPPORTED_VOICES, Azure, ServiceError, availability, missing
 from cloud_guard import Guard, permitted
-from timeline import captions, optimized_schedule, overlap_seconds, schedule
+from timeline import captions, fit_remaining, optimized_schedule, overlap_seconds, schedule
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
@@ -276,6 +276,7 @@ def _project_write(job: str, revision: int | None = None):
 
 
 class Selection(BaseModel):
+    fit_pauses: bool = False
     revision: int | None = Field(default=None, ge=0)
     cues: list[Edit] = Field(max_length=60)
     voice: str = Field(default="en-US-JennyNeural", max_length=64)
@@ -294,7 +295,7 @@ def _validate_selection(folder, selection):
         raise HTTPException(409, "Save the approved cue selection before rendering.")
 
 
-def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None):
+def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None, fit_pauses=False):
     data = record(folder)
     known = {c["id"]: c for c in data["cues"]}
     chosen = {e.id: " ".join(e.text.split()) for e in edits}
@@ -331,17 +332,48 @@ def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None):
         if job_id:
             _set_job_state(job_id, status="running", stage="scheduling", step=2, total_steps=4, message="Scheduling narration inside protected pauses")
         algorithm = optimized_schedule if data["mode"] in ("offline", "hybrid") else schedule
-        placed = algorithm(measured, data["phrases"] + data["busy"], data["duration"])
+        protected = data["phrases"] + data["busy"]
+        original = algorithm(measured, protected, data["duration"])
+
+        def shorten(idx, multiplier):
+            if _is_cancelled(job_id):
+                raise media.MediaError("Render cancelled by user.")
+            fitted = output / f"fit-{idx}.wav"
+            media.apply_rate(output / f"cue-{idx}.wav", fitted, rate=multiplier)
+            return media.voice_length(fitted)
+
+        placed = fit_remaining(original, protected, data["duration"], rate=rate,
+                               shorten=shorten if fit_pauses else None, strict=algorithm is schedule)
+        for row in placed:
+            idx = row["id"]
+            wav = output / f"cue-{idx}.wav"
+            fitted = output / f"fit-{idx}.wav"
+            if "tempo_multiplier" in row:
+                os.replace(fitted, wav)
+            else:
+                fitted.unlink(missing_ok=True)
+            if row["start"] is None:
+                # Reuse synthesis for optional paused playback in the local player.
+                row["pause_audio"] = f"pause-{idx}.wav"
+                os.replace(wav, output / row["pause_audio"])
+        if _is_cancelled(job_id):
+            raise media.MediaError("Render cancelled by user.")
         if overlap_seconds(placed, data["phrases"] + data["busy"]):
             raise media.MediaError("Narration overlaps a protected interval; export stopped.")
         data["scheduler"] = {
             "method": algorithm.__name__,
+            "fit_pauses": fit_pauses,
+            "selected": len(placed),
+            "original_narrated": sum(c["start"] is not None for c in original),
+            "narrated": sum(c["start"] is not None for c in placed),
             "detected_speech_overlap_seconds": overlap_seconds(placed, data["phrases"] + data["busy"]),
         }
 
         if job_id:
             _set_job_state(job_id, status="running", stage="mixing", step=3, total_steps=4, message="Mixing accessible MP4 and description audio track")
         media.mix(folder / "source.mp4", output, placed, data["duration"])
+        if _is_cancelled(job_id):
+            raise media.MediaError("Render cancelled by user.")
         captions(output / "captions.vtt", data["phrases"], placed)
         for cue in data["cues"]:
             if cue["id"] in chosen:
@@ -737,7 +769,7 @@ def export(job: str, selection: Selection):
     try:
         folder = find_job(job)
         _validate_selection(folder, selection)
-        return render(folder, selection.cues, voice=selection.voice, rate=selection.rate)
+        return render(folder, selection.cues, voice=selection.voice, rate=selection.rate, fit_pauses=selection.fit_pauses)
     finally:
         slots.release()
 
@@ -749,7 +781,7 @@ def export_async(job: str, selection: Selection):
         raise HTTPException(429, "A media processing job is busy. Try again shortly.")
     def worker():
         try:
-            res = render(folder, selection.cues, voice=selection.voice, rate=selection.rate, job_id=job_id)
+            res = render(folder, selection.cues, voice=selection.voice, rate=selection.rate, job_id=job_id, fit_pauses=selection.fit_pauses)
             _set_job_state(job_id, status="completed", stage="ready", step=4, total_steps=4, message="Export ready", project_id=folder.name, result=res)
         except BaseException as exc:
             cancelled = _is_cancelled(job_id)
@@ -779,7 +811,7 @@ def export_async(job: str, selection: Selection):
 @app.get("/api/{job}/exports/{version}/{name}")
 def artifact(job: str, version: str, name: str):
     folder = find_job(job)
-    if not re.fullmatch("[0-9a-f]{32}", version) or name not in exports.FILES:
+    if not re.fullmatch("[0-9a-f]{32}", version) or (name not in exports.FILES and not re.fullmatch(r"pause-[1-9][0-9]*\.wav", name)):
         raise HTTPException(404)
     path = folder / version / name
     if not (path.parent / "review.json").is_file() or not path.is_file():
@@ -901,6 +933,8 @@ def _save_review(job, review):
         target = known[c.id]
         if target.get("text") != c.text:
             target["human_edited"] = True
+            target.pop("withheld_reason", None)
+            target.pop("withheld_suggestion", None)
         updates = {"text": c.text, "review_status": c.review_status}
         if c.at is not None:
             if c.at > data["duration"]:
@@ -1006,6 +1040,10 @@ def regenerate_cue(job: str, cue_id: int, body: RegenerateRequest):
             "provider": provider,
             "project": public(folder, data),
         }
+    if body.provider == "local":
+        cue.update(copy_cue)
+    for key in ("withheld_suggestion", "withheld_reason"):
+        cue.pop(key, None)
     cue.update(
         {
             "text": proposed_text,

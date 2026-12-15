@@ -1,0 +1,82 @@
+{
+  "phrase": "Two green rows appear in the filtered table.",
+  "duration": 2.86,
+  "trials": [
+    {
+      "usable_gap": 0,
+      "original_start": null,
+      "fitted_start": null,
+      "tempo_multiplier": 1,
+      "seconds": 2.86,
+      "overlap": 0
+    },
+    {
+      "usable_gap": 1.5,
+      "original_start": null,
+      "fitted_start": null,
+      "tempo_multiplier": 1,
+      "seconds": 2.86,
+      "overlap": 0
+    },
+    {
+      "usable_gap": 2,
+      "original_start": null,
+      "fitted_start": null,
+      "tempo_multiplier": 1,
+      "seconds": 2.86,
+      "overlap": 0
+    },
+    {
+      "usable_gap": 2.25,
+      "original_start": null,
+      "fitted_start": null,
+      "tempo_multiplier": 1,
+      "seconds": 2.86,
+      "overlap": 0
+    },
+    {
+      "usable_gap": 2.5,
+      "original_start": null,
+      "fitted_start": 0.0,
+      "tempo_multiplier": 1.17,
+      "seconds": 2.4490416666666666,
+      "overlap": 0
+    },
+    {
+      "usable_gap": 2.75,
+      "original_start": null,
+      "fitted_start": 0.0,
+      "tempo_multiplier": 1.06,
+      "seconds": 2.7085416666666666,
+      "overlap": 0
+    },
+    {
+      "usable_gap": 3,
+      "original_start": 0.0,
+      "fitted_start": 0.0,
+      "tempo_multiplier": 1,
+      "seconds": 2.86,
+      "overlap": 0
+    },
+    {
+      "usable_gap": 3.5,
+      "original_start": 0.0,
+      "fitted_start": 0.0,
+      "tempo_multiplier": 1,
+      "seconds": 2.86,
+      "overlap": 0
+    },
+    {
+      "usable_gap": 4,
+      "original_start": 0.0,
+      "fitted_start": 0.0,
+      "tempo_multiplier": 1,
+      "seconds": 2.86,
+      "overlap": 0
+    }
+  ],
+  "original": 3,
+  "fitted": 5,
+  "total_overlap": 0,
+  "scope": "One offline voice and phrase across nine synthetic pause lengths. No real speech accuracy claim."
+}

@@ -93,3 +93,48 @@ def overlap_seconds(cues, protected):
         if merged and a<=merged[-1][1]: merged[-1]=(merged[-1][0],max(merged[-1][1],b))
         else: merged.append((a,b))
     return round(sum(max(0,min(c['end'],b)-max(c['start'],a)) for c in cues if c['start'] is not None for a,b in merged),6)
+
+
+def fit_remaining(placed, protected, duration, *, rate=1.0, shorten=None, strict=False):
+    """Keep every existing placement. Try one measured, bounded tempo change per near miss.
+
+    Call shorten(id, multiplier) only when the predicted clip might fit. A
+    caller must use the returned audio only if the measured clip actually fits.
+    """
+    from math import ceil, floor
+
+    rows = [dict(c) for c in placed]
+    gaps = speech_gaps(protected, duration)
+    cursor = 0.0
+    # The same order as the original scheduler, including earlier skipped cues.
+    for i, row in enumerate(rows):
+        if row["start"] is not None:
+            cursor = row["end"] + 0.1
+            continue
+        deadline = next((c["start"] - 0.1 for c in rows[i+1:] if c["start"] is not None), duration)
+        if strict and i + 1 < len(rows):
+            deadline = min(deadline, rows[i + 1]["at"])
+        windows = []
+        for left, right in gaps:
+            start = ceil(max(left, cursor, row["at"]) * 1000)
+            stop = floor(min(right, deadline) * 1000)
+            if start / 1000 <= row["at"] + MAX_LAG and stop > start:
+                windows.append((start, stop))
+        room = max((stop - start for start, stop in windows), default=0)
+        row["available_seconds"] = room / 1000
+        if not shorten or not room:
+            continue
+        cap = min(120, floor(150 / rate))
+        required = ceil(row["length"] * 100000 / room)
+        if required > cap or cap <= 102:
+            continue
+        multiplier = min(cap, max(103, required + 2)) / 100
+        length = shorten(row["id"], multiplier)
+        for start, stop in windows:
+            end = start + ceil(length * 1000)
+            if end <= stop:
+                row.update(start=start / 1000, end=end / 1000, original_length=row["length"],
+                           length=length, tempo_multiplier=multiplier, status="narrated")
+                cursor = row["end"] + 0.1
+                break
+    return rows
