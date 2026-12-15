@@ -82,7 +82,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ provider, force_overwrite: forceOverwrite }),
     }),
-  reanalyze: (job: string, params: { mode: "offline" | "hybrid"; stt: string; tts: string; ocr: string }) =>
+  reanalyze: (job: string, params: { revision: number; mode: "offline" | "hybrid"; stt: string; tts: string; ocr: string }) =>
     apiJson<ProjectData>(`/api/projects/${job}/reanalyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

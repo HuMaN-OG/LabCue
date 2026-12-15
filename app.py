@@ -96,30 +96,22 @@ def public(folder, data):
 
 def _set_job_state(job_id, **updates):
     with JOB_LOCK:
-        state = JOB_STATES.setdefault(
-            job_id,
-            {
-                "job_id": job_id,
-                "status": "queued",
-                "stage": "queued",
-                "step": 0,
-                "total_steps": 7,
-                "message": "Queued for processing",
-                "cancel_requested": False,
-                "project_id": None,
-                "result": None,
-                "error": None,
-                "updated_at": time.time(),
-            },
-        )
-        state.update(updates, updated_at=time.time())
-        snap = dict(state)
-    job_dir = JOBS / "_jobs"
-    job_dir.mkdir(parents=True, exist_ok=True)
-    tmp = job_dir / f"{job_id}.{uuid.uuid4().hex}.tmp"
-    tmp.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf8")
-    os.replace(tmp, job_dir / f"{job_id}.json")
-    return snap
+        state = JOB_STATES.get(job_id, {
+            "job_id": job_id, "status": "queued", "stage": "queued",
+            "step": 0, "total_steps": 7, "message": "Queued for processing",
+            "cancel_requested": False, "project_id": None, "result": None, "error": None,
+        })
+        snap = {**state, **updates, "updated_at": time.time()}
+        job_dir = JOBS / "_jobs"
+        job_dir.mkdir(parents=True, exist_ok=True)
+        tmp = job_dir / f"{job_id}.{uuid.uuid4().hex}.tmp"
+        try:
+            tmp.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf8")
+            os.replace(tmp, job_dir / f"{job_id}.json")
+        finally:
+            tmp.unlink(missing_ok=True)
+        JOB_STATES[job_id] = snap
+        return dict(snap)
 
 
 def _get_job_state(job_id):
@@ -128,10 +120,23 @@ def _get_job_state(job_id):
     with JOB_LOCK:
         if job_id in JOB_STATES:
             return dict(JOB_STATES[job_id])
-    path = JOBS / "_jobs" / f"{job_id}.json"
-    if not path.is_file():
-        raise HTTPException(404, "Job not found.")
-    return json.loads(path.read_text("utf8"))
+        path = JOBS / "_jobs" / f"{job_id}.json"
+        if not path.is_file():
+            raise HTTPException(404, "Job not found.")
+        state = json.loads(path.read_text("utf8"))
+        # In single-worker mode, a disk-only running job lost its worker on restart.
+        if state.get("status") in {"queued", "running"}:
+            note = "Processing was interrupted. Check saved projects before retrying. No automatic retry was made."
+            state.update(status="failed", stage="interrupted", error=note, message=note)
+            state.pop("job_id", None)
+            return _set_job_state(job_id, **state)
+        return state
+
+
+def _job_error(exc):
+    if isinstance(exc, (media.MediaError, ServiceError)):
+        return str(exc)
+    return "Processing failed. Check available disk space and media tools before retrying."
 
 
 def _is_cancelled(job_id):
@@ -478,6 +483,9 @@ class AzureTestRequest(BaseModel):
 def azure_test(req: AzureTestRequest):
     guard = Guard(JOBS, use_cache=False)
     svc = req.service
+    check = azure_overview()["services"]["speech_tts" if svc == "speech" else svc]
+    if check["status"] in {"not_configured", "disabled"} and not check["checked_at"]:
+        return {"service": svc, **check}
     try:
         if svc == "speech":
             info = Azure(providers=("speech",), guard=guard).verify_speech()
@@ -565,13 +573,20 @@ async def hybrid_upload(req: Request):
 
 
 async def _stream_upload(req: Request, folder: Path):
+    declared = req.headers.get("content-length")
+    detail = f"The maximum upload size is {MAX_BYTES:,} bytes."
+    if declared is not None:
+        if not re.fullmatch(r"[0-9]{1,20}", declared):
+            raise HTTPException(400, "Invalid upload length.")
+        if int(declared) > MAX_BYTES:
+            raise HTTPException(413, detail)
     source = folder / "incoming.mov"
     size = 0
     with source.open("wb") as stream:
         async for block in req.stream():
             size += len(block)
             if size > MAX_BYTES:
-                raise HTTPException(413, "The maximum upload size is 200 MiB.")
+                raise HTTPException(413, detail)
             stream.write(block)
     if size == 0:
         raise HTTPException(422, "Choose a video first.")
@@ -632,7 +647,6 @@ async def start_async_analyze(req: Request):
 
     title = req.query_params.get("title", "My tutorial").strip()[:120] or "My tutorial"
     job_id = uuid.uuid4().hex
-    _set_job_state(job_id, status="queued", stage="queued", step=0, total_steps=7, message="Upload complete; starting analysis", project_id=folder.name)
 
     def worker():
         try:
@@ -641,18 +655,26 @@ async def start_async_analyze(req: Request):
             _set_job_state(job_id, status="completed", stage="ready", step=7, total_steps=7, message="Analysis complete", project_id=folder.name, result=result)
         except BaseException as exc:
             cancelled = _is_cancelled(job_id)
-            shutil.rmtree(folder, ignore_errors=True)
+            if not (folder / "project.json").exists():
+                shutil.rmtree(folder, ignore_errors=True)
             _set_job_state(
                 job_id,
                 status="cancelled" if cancelled else "failed",
                 stage="cancelled" if cancelled else "failed",
-                message="Processing cancelled." if cancelled else str(exc),
-                error=str(exc),
+                message="Processing cancelled." if cancelled else _job_error(exc),
+                error=_job_error(exc),
             )
         finally:
             slots.release()
 
-    threading.Thread(target=worker, daemon=True).start()
+    try:
+        _set_job_state(job_id, status="queued", stage="queued", step=0, total_steps=7, message="Upload complete; starting analysis", project_id=folder.name)
+        threading.Thread(target=worker, daemon=True).start()
+    except BaseException:
+        slots.release()
+        shutil.rmtree(folder, ignore_errors=True)
+        _discard_job(job_id)
+        raise
     return {"job_id": job_id, "project_id": folder.name, "status": "queued"}
 
 
@@ -663,8 +685,17 @@ def job_status(job_id: str):
 
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str):
-    _get_job_state(job_id)
-    return _set_job_state(job_id, cancel_requested=True, message="Cancellation requested")
+    with JOB_LOCK:
+        state = _get_job_state(job_id)
+        if state["status"] not in {"queued", "running"}:
+            return state
+        return _set_job_state(job_id, cancel_requested=True, message="Cancellation requested")
+
+
+def _discard_job(job_id):
+    with JOB_LOCK:
+        JOB_STATES.pop(job_id, None)
+        (JOBS / "_jobs" / f"{job_id}.json").unlink(missing_ok=True)
 
 
 @app.get("/api/{job}/media/{name}")
@@ -726,20 +757,21 @@ def export_async(job: str, selection: Selection):
                 job_id,
                 status="cancelled" if cancelled else "failed",
                 stage="cancelled" if cancelled else "failed",
-                message="Render cancelled." if cancelled else str(exc),
-                error=str(exc),
+                message="Render cancelled." if cancelled else _job_error(exc),
+                error=_job_error(exc),
             )
         finally:
             slots.release()
 
+    job_id = uuid.uuid4().hex
     try:
         _validate_selection(folder, selection)
-        job_id = uuid.uuid4().hex
         _set_job_state(job_id, status="queued", stage="queued", step=0, total_steps=4,
                        message="Queued for rendering", project_id=folder.name)
         threading.Thread(target=worker, daemon=True).start()
     except BaseException:
         slots.release()
+        _discard_job(job_id)
         raise
     return {"job_id": job_id, "project_id": folder.name, "status": "queued"}
 
@@ -996,6 +1028,7 @@ def regenerate_cue(job: str, cue_id: int, body: RegenerateRequest):
 
 
 class ReanalyzeRequest(BaseModel):
+    revision: int | None = Field(default=None, ge=0)
     mode: str = Field(default="offline", pattern="^(offline|hybrid)$")
     stt: str = Field(default="local", pattern="^(local|azure)$")
     tts: str = Field(default="local", pattern="^(local|azure)$")
@@ -1017,6 +1050,7 @@ def reanalyze_project(job: str, body: ReanalyzeRequest):
     try:
         folder = find_job(job)
         data = record(folder)
+        _check_revision(data, body.revision)
         src = folder / "source.mp4"
         if not src.is_file():
             raise HTTPException(404, "Source video missing.")

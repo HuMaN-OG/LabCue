@@ -339,3 +339,96 @@ def test_bad_model_path_is_reported_without_substituting_text(tmp_path, monkeypa
         tmp_path / "speech.wav", [{"start": 1, "end": 2}], 3
     )
     assert phrases == [] and provider.startswith("unavailable")
+
+
+def test_reanalysis_refuses_stale_record_before_detection(api):
+    data = api.post("/api/sample").json()
+    base = f"/api/projects/{data['job']}"
+    with patch("engine.detect") as detect:
+        assert api.post(base + "/reanalyze", json={"revision": data["revision"] - 1}).status_code == 409
+        assert api.post(base + "/reanalyze", json={"revision": -1}).status_code == 422
+        detect.assert_not_called()
+    assert api.get(base).json() == data
+
+
+def test_srt_keeps_equations():
+    from exports import _srt_text
+
+    assert _srt_text("x < 4\n\n& y > 3") == "x < 4 & y > 3"
+
+
+@pytest.mark.parametrize("service", ["speech", "vision", "foundry"])
+def test_missing_azure_settings_never_contact_network(api, service, monkeypatch):
+    for name in ("SPEECH_KEY", "VISION_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv("AZURE_" + name, raising=False)
+    with patch("httpx.Client.send", wraps=None) as send:
+        assert app.azure_test(app.AzureTestRequest(service=service))["status"] == "not_configured"
+        send.assert_not_called()
+    assert api.post("/api/azure/test", json={"service": service}).json()["status"] == "not_configured"
+
+
+def test_credential_rotation_invalidates_status_and_cache_not_quota(tmp_path, monkeypatch):
+    from cloud_guard import Guard
+
+    guard = Guard(tmp_path)
+    monkeypatch.setenv("LABCUE_CLOUD_CONSENT", "yes")
+    monkeypatch.setenv("LABCUE_VISION_F0_CONFIRMED", "yes")
+    monkeypatch.setenv("AZURE_VISION_KEY", "old-test-key")
+    guard.record_check("vision", "connected", "fixture")
+    guard.call("ocr", 1, b"frame", lambda: b"first")
+    assert guard.summary()["checks"]["vision"]["status"] == "connected"
+    monkeypatch.setenv("AZURE_VISION_KEY", "new-test-key")
+    assert guard.summary()["checks"] == {}
+    assert guard.call("ocr", 1, b"frame", lambda: b"second") == b"second"
+    assert guard.summary()["usage"]["ocr"] == 2
+    with pytest.raises(ServiceError):
+        guard.call("ocr", -1, b"frame", lambda: b"invalid")
+
+
+def test_lost_worker_and_late_cancellation(api, monkeypatch):
+    monkeypatch.setattr(app, "JOB_STATES", {})
+    for letter, status in zip("abc", ["running", "queued", "completed"]):
+        job = letter * 32
+        app._set_job_state(job, status=status, result={"example": True})
+        app.JOB_STATES.clear()
+        url = "/api/jobs/" + job
+        state = api.get(url).json()
+        assert state["status"] == ("completed" if letter == "c" else "failed")
+        assert state["result"] == {"example": True}
+        assert api.post(url + "/cancel").json() == state
+
+
+def test_early_and_streamed_limit_and_worker_start_failure(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "MAX_BYTES", 4)
+    url = "/api/jobs/analyze?mode=offline"
+    assert api.post(url, content=b"1", headers={"Content-Length": "5"}).status_code == 413
+    assert api.post(url, content=iter([b"123", b"45"])).status_code == 413
+    with patch("app.threading.Thread.start", side_effect=RuntimeError("no worker")):
+        with pytest.raises(RuntimeError, match="no worker"):
+            api.post(url, content=b"123")
+    assert not list(tmp_path.rglob("incoming.mov"))
+    assert not list(tmp_path.rglob("*.json"))
+    assert api.post(url, content=b"").status_code == 422
+
+
+def test_catalog_commit_failure_restores_record(api, tmp_path):
+    import storage
+    from contextlib import contextmanager
+
+    data = api.post("/api/sample").json()
+    root = tmp_path / data["job"]
+    draft = app.record(root)
+    draft["title"] = "Pending edit"
+    connect = storage.db
+
+    @contextmanager
+    def fail_commit(path):
+        with connect(path) as conn:
+            yield conn
+            raise OSError("catalog full")
+
+    with patch("storage.db", fail_commit), pytest.raises(OSError):
+        storage.save(root, draft)
+    assert draft["revision"] == data["revision"]
+    assert api.get("/api/projects/" + data["job"]).json() == data
+    assert not list(root.glob("*.tmp"))
