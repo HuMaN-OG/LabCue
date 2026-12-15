@@ -1,6 +1,6 @@
 {
   "fixture_type": "synthetic UI, code, slide, math, and diagram clips; reference timestamps are fixture construction marks, not independent human annotations",
-  "limitations": "Synthetic clips have clean transitions without camera shake, cursor noise, or real lecture audio; results do not represent real-world general accuracy.",
+  "limitations": "The additional synthetic suite includes controlled pointer motion and noise. Neither set measures real lecture accuracy or OCR correctness.",
   "tolerance_seconds": 0.5,
   "clips": [
     {
@@ -8,19 +8,27 @@
       "category": "minimal-change",
       "duration": 12,
       "reference": [],
+      "baseline_seconds": 0.2121,
       "baseline_times": [],
-      "enhanced_times": [],
       "baseline": {
         "tp": 0,
         "fp": 0,
         "fn": 0
       },
-      "enhanced": {
+      "previous_seconds": 0.1017,
+      "previous_times": [],
+      "previous": {
         "tp": 0,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.743
+      "enhanced_seconds": 0.104,
+      "enhanced_times": [],
+      "enhanced": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "menu",
@@ -29,10 +37,8 @@
       "reference": [
         2
       ],
+      "baseline_seconds": 0.3742,
       "baseline_times": [
-        2.0
-      ],
-      "enhanced_times": [
         2.0
       ],
       "baseline": {
@@ -40,12 +46,24 @@
         "fp": 0,
         "fn": 0
       },
-      "enhanced": {
+      "previous_seconds": 0.0653,
+      "previous_times": [
+        2.0
+      ],
+      "previous": {
         "tp": 1,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.847
+      "enhanced_seconds": 0.0707,
+      "enhanced_times": [
+        2.0
+      ],
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "filter",
@@ -54,10 +72,8 @@
       "reference": [
         2
       ],
+      "baseline_seconds": 0.493,
       "baseline_times": [
-        2.0
-      ],
-      "enhanced_times": [
         2.0
       ],
       "baseline": {
@@ -65,12 +81,24 @@
         "fp": 0,
         "fn": 0
       },
-      "enhanced": {
+      "previous_seconds": 0.0747,
+      "previous_times": [
+        2.0
+      ],
+      "previous": {
         "tp": 1,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 1.069
+      "enhanced_seconds": 0.0656,
+      "enhanced_times": [
+        2.0
+      ],
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "confirmation",
@@ -79,10 +107,8 @@
       "reference": [
         4
       ],
+      "baseline_seconds": 0.4712,
       "baseline_times": [
-        4.0
-      ],
-      "enhanced_times": [
         4.0
       ],
       "baseline": {
@@ -90,12 +116,24 @@
         "fp": 0,
         "fn": 0
       },
-      "enhanced": {
+      "previous_seconds": 0.0742,
+      "previous_times": [
+        4.0
+      ],
+      "previous": {
         "tp": 1,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.91
+      "enhanced_seconds": 0.0876,
+      "enhanced_times": [
+        4.0
+      ],
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "three states",
@@ -106,12 +144,8 @@
         5,
         8
       ],
+      "baseline_seconds": 1.1965,
       "baseline_times": [
-        2.0,
-        5.0,
-        8.0
-      ],
-      "enhanced_times": [
         2.0,
         5.0,
         8.0
@@ -121,12 +155,28 @@
         "fp": 0,
         "fn": 0
       },
-      "enhanced": {
+      "previous_seconds": 0.1132,
+      "previous_times": [
+        2.0,
+        5.0,
+        8.0
+      ],
+      "previous": {
         "tp": 3,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 2.342
+      "enhanced_seconds": 0.1348,
+      "enhanced_times": [
+        2.0,
+        5.0,
+        8.0
+      ],
+      "enhanced": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "rapid",
@@ -137,12 +187,8 @@
         2.75,
         4
       ],
+      "baseline_seconds": 0.5066,
       "baseline_times": [
-        4.0
-      ],
-      "enhanced_times": [
-        2.0,
-        2.75,
         4.0
       ],
       "baseline": {
@@ -150,33 +196,57 @@
         "fp": 0,
         "fn": 2
       },
-      "enhanced": {
+      "previous_seconds": 0.0824,
+      "previous_times": [
+        2.0,
+        2.75,
+        4.0
+      ],
+      "previous": {
         "tp": 3,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 1.357
+      "enhanced_seconds": 0.0656,
+      "enhanced_times": [
+        2.0,
+        2.75,
+        4.0
+      ],
+      "enhanced": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "brief cosmetic",
       "category": "minimal-change",
       "duration": 8,
       "reference": [],
+      "baseline_seconds": 0.4339,
       "baseline_times": [
         2.0
       ],
-      "enhanced_times": [],
       "baseline": {
         "tp": 0,
         "fp": 1,
         "fn": 0
       },
-      "enhanced": {
+      "previous_seconds": 0.0591,
+      "previous_times": [],
+      "previous": {
         "tp": 0,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 1.261
+      "enhanced_seconds": 0.0689,
+      "enhanced_times": [],
+      "enhanced": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "repeat state",
@@ -187,13 +257,9 @@
         4,
         6
       ],
+      "baseline_seconds": 0.6943,
       "baseline_times": [
         2.0,
-        6.0
-      ],
-      "enhanced_times": [
-        2.0,
-        4.0,
         6.0
       ],
       "baseline": {
@@ -201,12 +267,28 @@
         "fp": 0,
         "fn": 1
       },
-      "enhanced": {
+      "previous_seconds": 0.0916,
+      "previous_times": [
+        2.0,
+        4.0,
+        6.0
+      ],
+      "previous": {
         "tp": 3,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 1.165
+      "enhanced_seconds": 0.0914,
+      "enhanced_times": [
+        2.0,
+        4.0,
+        6.0
+      ],
+      "enhanced": {
+        "tp": 3,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "late change",
@@ -215,10 +297,8 @@
       "reference": [
         7
       ],
+      "baseline_seconds": 0.5039,
       "baseline_times": [
-        7.0
-      ],
-      "enhanced_times": [
         7.0
       ],
       "baseline": {
@@ -226,12 +306,24 @@
         "fp": 0,
         "fn": 0
       },
-      "enhanced": {
+      "previous_seconds": 0.0704,
+      "previous_times": [
+        7.0
+      ],
+      "previous": {
         "tp": 1,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 1.142
+      "enhanced_seconds": 0.0727,
+      "enhanced_times": [
+        7.0
+      ],
+      "enhanced": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "dense",
@@ -244,16 +336,10 @@
         7,
         9
       ],
+      "baseline_seconds": 1.0188,
       "baseline_times": [
         1.0,
         5.0,
-        9.0
-      ],
-      "enhanced_times": [
-        1.0,
-        3.0,
-        5.0,
-        7.0,
         9.0
       ],
       "baseline": {
@@ -261,12 +347,32 @@
         "fp": 0,
         "fn": 2
       },
-      "enhanced": {
+      "previous_seconds": 0.1096,
+      "previous_times": [
+        1.0,
+        3.0,
+        5.0,
+        7.0,
+        9.0
+      ],
+      "previous": {
         "tp": 5,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 2.274
+      "enhanced_seconds": 0.1209,
+      "enhanced_times": [
+        1.0,
+        3.0,
+        5.0,
+        7.0,
+        9.0
+      ],
+      "enhanced": {
+        "tp": 5,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "programming tutorial",
@@ -276,21 +382,32 @@
         2,
         6
       ],
+      "baseline_seconds": 0.1652,
       "baseline_times": [],
-      "enhanced_times": [
-        2.0
-      ],
       "baseline": {
         "tp": 0,
         "fp": 0,
         "fn": 2
       },
-      "enhanced": {
+      "previous_seconds": 0.0993,
+      "previous_times": [
+        2.0
+      ],
+      "previous": {
         "tp": 1,
         "fp": 0,
         "fn": 1
       },
-      "seconds": 0.546
+      "enhanced_seconds": 0.0802,
+      "enhanced_times": [
+        2.0,
+        6.0
+      ],
+      "enhanced": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "presentation slides",
@@ -300,10 +417,8 @@
         3,
         7
       ],
+      "baseline_seconds": 0.4978,
       "baseline_times": [
-        7.0
-      ],
-      "enhanced_times": [
         7.0
       ],
       "baseline": {
@@ -311,12 +426,25 @@
         "fp": 0,
         "fn": 1
       },
-      "enhanced": {
+      "previous_seconds": 0.0725,
+      "previous_times": [
+        7.0
+      ],
+      "previous": {
         "tp": 1,
         "fp": 0,
         "fn": 1
       },
-      "seconds": 0.92
+      "enhanced_seconds": 0.0781,
+      "enhanced_times": [
+        3.0,
+        7.0
+      ],
+      "enhanced": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "math explanation",
@@ -326,24 +454,35 @@
         2.5,
         6.5
       ],
+      "baseline_seconds": 0.6411,
       "baseline_times": [
         3.0
-      ],
-      "enhanced_times": [
-        2.5,
-        6.5
       ],
       "baseline": {
         "tp": 1,
         "fp": 0,
         "fn": 1
       },
-      "enhanced": {
+      "previous_seconds": 0.088,
+      "previous_times": [
+        2.5,
+        6.5
+      ],
+      "previous": {
         "tp": 2,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.939
+      "enhanced_seconds": 0.0881,
+      "enhanced_times": [
+        2.5,
+        6.5
+      ],
+      "enhanced": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0
+      }
     },
     {
       "case": "educational diagram",
@@ -353,25 +492,36 @@
         3,
         7.5
       ],
+      "baseline_seconds": 0.8133,
       "baseline_times": [
         3.0,
         8.0
-      ],
-      "enhanced_times": [
-        3.0,
-        7.5
       ],
       "baseline": {
         "tp": 2,
         "fp": 0,
         "fn": 0
       },
-      "enhanced": {
+      "previous_seconds": 0.0911,
+      "previous_times": [
+        3.0,
+        7.5
+      ],
+      "previous": {
         "tp": 2,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 2.481
+      "enhanced_seconds": 0.1087,
+      "enhanced_times": [
+        3.0,
+        7.5
+      ],
+      "enhanced": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0
+      }
     }
   ],
   "baseline": {
@@ -382,13 +532,557 @@
     "recall": 0.6538461538461539,
     "f1": 0.7727272727272727
   },
-  "enhanced": {
+  "previous": {
     "tp": 24,
     "fp": 0,
     "fn": 2,
     "precision": 1.0,
     "recall": 0.9230769230769231,
     "f1": 0.9600000000000001
+  },
+  "enhanced": {
+    "tp": 26,
+    "fp": 0,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+  },
+  "additional": {
+    "clips": [
+      {
+        "case": "digit in output",
+        "category": "edit",
+        "duration": 5,
+        "reference": [
+          2.0
+        ],
+        "baseline_seconds": 0.1678,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "previous_seconds": 0.0727,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "enhanced_seconds": 0.0737,
+        "enhanced_times": [
+          2.0
+        ],
+        "enhanced": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "ocr": {
+          "expected": "batch size = 129",
+          "observed": [
+            "batch size = 129"
+          ],
+          "exact_line": true
+        }
+      },
+      {
+        "case": "operator",
+        "category": "edit",
+        "duration": 5,
+        "reference": [
+          2.0
+        ],
+        "baseline_seconds": 0.1232,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "previous_seconds": 0.0685,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "enhanced_seconds": 0.0644,
+        "enhanced_times": [
+          2.0
+        ],
+        "enhanced": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "ocr": {
+          "expected": "if samples > 10:",
+          "observed": [
+            "if samples > 10:"
+          ],
+          "exact_line": true
+        }
+      },
+      {
+        "case": "function call",
+        "category": "edit",
+        "duration": 5,
+        "reference": [
+          2.0
+        ],
+        "baseline_seconds": 0.1715,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "previous_seconds": 0.0814,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "enhanced_seconds": 0.0899,
+        "enhanced_times": [
+          2.0
+        ],
+        "enhanced": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "ocr": {
+          "expected": "return sum(data)",
+          "observed": [
+            "return sum(data)"
+          ],
+          "exact_line": true
+        }
+      },
+      {
+        "case": "power",
+        "category": "edit",
+        "duration": 5,
+        "reference": [
+          2.0
+        ],
+        "baseline_seconds": 0.134,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "previous_seconds": 0.0575,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "enhanced_seconds": 0.0577,
+        "enhanced_times": [
+          2.0
+        ],
+        "enhanced": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "ocr": {
+          "expected": "g(x) = 7x\u00b3 + 9",
+          "observed": [
+            "a(x) = 7x3+9"
+          ],
+          "exact_line": false
+        }
+      },
+      {
+        "case": "decimal",
+        "category": "edit",
+        "duration": 5,
+        "reference": [
+          2.0
+        ],
+        "baseline_seconds": 0.1645,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "previous_seconds": 0.0639,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "enhanced_seconds": 0.0737,
+        "enhanced_times": [
+          2.0
+        ],
+        "enhanced": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "ocr": {
+          "expected": "loss = 0.012",
+          "observed": [
+            "loss = 0.012"
+          ],
+          "exact_line": true
+        }
+      },
+      {
+        "case": "slide footer",
+        "category": "edit",
+        "duration": 5,
+        "reference": [
+          2.0
+        ],
+        "baseline_seconds": 0.165,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "previous_seconds": 0.0639,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "enhanced_seconds": 0.0882,
+        "enhanced_times": [
+          2.0
+        ],
+        "enhanced": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "ocr": {
+          "expected": "Methods    13/40",
+          "observed": [
+            "13/40"
+          ],
+          "exact_line": false
+        }
+      },
+      {
+        "case": "status",
+        "category": "edit",
+        "duration": 5,
+        "reference": [
+          2.0
+        ],
+        "baseline_seconds": 0.1687,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "previous_seconds": 0.1585,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "enhanced_seconds": 0.0715,
+        "enhanced_times": [
+          2.0
+        ],
+        "enhanced": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "ocr": {
+          "expected": "Build complete",
+          "observed": [
+            "Build complete"
+          ],
+          "exact_line": true
+        }
+      },
+      {
+        "case": "line added",
+        "category": "edit",
+        "duration": 5,
+        "reference": [
+          2.0
+        ],
+        "baseline_seconds": 0.1336,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "previous_seconds": 0.0699,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "enhanced_seconds": 0.0701,
+        "enhanced_times": [
+          2.0
+        ],
+        "enhanced": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "ocr": {
+          "expected": "weights = train(X, y)",
+          "observed": [
+            "weights = train(X, y)"
+          ],
+          "exact_line": true
+        }
+      },
+      {
+        "case": "sign",
+        "category": "edit",
+        "duration": 5,
+        "reference": [
+          2.0
+        ],
+        "baseline_seconds": 0.1681,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "previous_seconds": 0.0679,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 1
+        },
+        "enhanced_seconds": 0.0826,
+        "enhanced_times": [
+          2.0
+        ],
+        "enhanced": {
+          "tp": 1,
+          "fp": 0,
+          "fn": 0
+        },
+        "ocr": {
+          "expected": "y = 3x - 5",
+          "observed": [
+            "y=3x-5"
+          ],
+          "exact_line": true
+        }
+      },
+      {
+        "case": "unchanged",
+        "category": "control",
+        "duration": 5,
+        "reference": [],
+        "baseline_seconds": 0.1698,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "previous_seconds": 0.0631,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "enhanced_seconds": 0.0526,
+        "enhanced_times": [],
+        "enhanced": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        }
+      },
+      {
+        "case": "blinking caret",
+        "category": "control",
+        "duration": 5,
+        "reference": [],
+        "baseline_seconds": 0.1494,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "previous_seconds": 0.0604,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "enhanced_seconds": 0.0675,
+        "enhanced_times": [],
+        "enhanced": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        }
+      },
+      {
+        "case": "pointer travel",
+        "category": "control",
+        "duration": 5,
+        "reference": [],
+        "baseline_seconds": 0.1841,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "previous_seconds": 0.0702,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "enhanced_seconds": 0.1142,
+        "enhanced_times": [],
+        "enhanced": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        }
+      },
+      {
+        "case": "brief toast",
+        "category": "control",
+        "duration": 5,
+        "reference": [],
+        "baseline_seconds": 0.1548,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "previous_seconds": 0.0699,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "enhanced_seconds": 0.0715,
+        "enhanced_times": [],
+        "enhanced": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        }
+      },
+      {
+        "case": "sensor noise",
+        "category": "control",
+        "duration": 5,
+        "reference": [],
+        "baseline_seconds": 0.1851,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "previous_seconds": 0.0698,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "enhanced_seconds": 0.0845,
+        "enhanced_times": [],
+        "enhanced": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        }
+      },
+      {
+        "case": "parked pointer",
+        "category": "control",
+        "duration": 5,
+        "reference": [],
+        "baseline_seconds": 0.1525,
+        "baseline_times": [],
+        "baseline": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "previous_seconds": 0.061,
+        "previous_times": [],
+        "previous": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "enhanced_seconds": 0.1121,
+        "enhanced_times": [],
+        "enhanced": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        }
+      }
+    ],
+    "ocr_full_line": {
+      "matched": 7,
+      "expected": 9
+    },
+    "baseline": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 9,
+      "precision": null,
+      "recall": 0.0,
+      "f1": null
+    },
+    "previous": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 9,
+      "precision": null,
+      "recall": 0.0,
+      "f1": null
+    },
+    "enhanced": {
+      "tp": 9,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    }
   },
   "scheduling": {
     "importance_tradeoff": {
@@ -522,7 +1216,7 @@
       }
     }
   },
-  "wall_seconds": 35.93,
+  "wall_seconds": 40.76,
   "human_description_evaluation": "pending",
   "azure_requests": 0
 }

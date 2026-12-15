@@ -28,16 +28,33 @@ def db(root):
 
 def save(folder, data):
     folder = Path(folder)
-    data["revision"] = data.get("revision", 0) + 1
+    revision = data.get("revision", 0) + 1
     temp = folder / ("project-" + uuid.uuid4().hex + ".tmp")
-    temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
-    os.replace(temp, folder / "project.json")
-    with db(folder.parent) as conn:
-        conn.execute(
-            "INSERT INTO projects(id,title) VALUES(?,?) "
-            "ON CONFLICT(id) DO UPDATE SET title=excluded.title,updated=CURRENT_TIMESTAMP",
-            (folder.name, data["title"]),
-        )
+    target = folder / "project.json"
+    previous = target.read_bytes() if target.exists() else None
+    replaced = False
+    try:
+        temp.write_text(json.dumps({**data, "revision": revision}, ensure_ascii=False), encoding="utf8")
+        with db(folder.parent) as conn:
+            conn.execute(
+                "INSERT INTO projects(id,title) VALUES(?,?) "
+                "ON CONFLICT(id) DO UPDATE SET title=excluded.title,updated=CURRENT_TIMESTAMP",
+                (folder.name, data["title"]),
+            )
+            os.replace(temp, target)
+            replaced = True
+    except BaseException:
+        # A failed catalog commit must not leave a draft referencing discarded media.
+        if replaced:
+            if previous is None:
+                target.unlink(missing_ok=True)
+            else:
+                temp.write_bytes(previous)
+                os.replace(temp, target)
+        raise
+    finally:
+        temp.unlink(missing_ok=True)
+    data["revision"] = revision
 
 
 def rename(root, job_id, title):

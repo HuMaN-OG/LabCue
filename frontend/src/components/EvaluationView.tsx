@@ -7,13 +7,15 @@ export const EvaluationView: React.FC = () => {
   const [data, setData] = useState<EvaluationData | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    setLoading(true);
     api
       .evaluation()
       .then(setData)
       .catch(() => setData(null))
       .finally(() => setLoading(false));
-  }, []);
+  }, [attempt]);
 
   if (loading) {
     return (
@@ -23,7 +25,12 @@ export const EvaluationView: React.FC = () => {
     );
   }
 
-  const bench = data?.benchmark;
+  if (!data) {
+    return <div role="alert" className="p-6 text-sm">Unable to load evaluation data.{" "}
+      <button className="cursor-pointer underline" onClick={() => setAttempt(v => v + 1)}>Retry</button>
+    </div>;
+  }
+  const bench = data.benchmark;
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
@@ -72,7 +79,7 @@ export const EvaluationView: React.FC = () => {
 
             <div className="rounded-lg border p-4 space-y-2" style={{ background: "var(--bg-surface)", borderColor: "var(--accent-primary)" }}>
               <div className="text-xs font-semibold" style={{ color: "var(--accent-primary)" }}>
-                Enhanced (4 Hz Regional + SSIM + Persistence)
+                {bench.previous ? "4 Hz with local text changes" : "4 Hz with structural similarity"}
               </div>
               <div className="font-mono-tech text-2xl font-bold" style={{ color: "var(--accent-primary)" }}>
                 F1 {bench.enhanced.f1 != null ? bench.enhanced.f1.toFixed(3) : "N/A"}
@@ -88,13 +95,39 @@ export const EvaluationView: React.FC = () => {
               </div>
               <div className="font-mono-tech text-2xl font-bold">{bench.wall_seconds}s</div>
               <div className="font-mono-tech text-[11px]" style={{ color: "var(--text-muted)" }}>
-                {bench.clips.length} synthetic clips · {bench.azure_requests} Azure calls · {data?.workspace_projects ?? 0} saved projects
+                {bench.clips.length + (bench.additional?.clips.length ?? 0)} synthetic clips · {bench.azure_requests} Azure calls · {data?.workspace_projects ?? 0} saved projects
               </div>
             </div>
           </div>
 
+          {bench.previous && (
+            <section className="rounded-lg border p-4 space-y-3 text-xs leading-relaxed" style={{borderColor: "var(--border-subtle)", background: "var(--bg-surface)"}}>
+              <h2 className="text-sm font-semibold">What changed at the same sampling rate?</h2>
+              <p>Across {bench.clips.length} original clips, 4 Hz detection moved from F1 {bench.previous.f1?.toFixed(3) ?? "N/A"} to {bench.enhanced.f1?.toFixed(3) ?? "N/A"}. Missed transitions went from {bench.previous.fn} to {bench.enhanced.fn}. Tolerance ±{bench.tolerance_seconds}s.</p>
+              {bench.additional && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded p-3" style={{background: "var(--bg-canvas)"}}>
+                    <h3 className="font-bold mb-1">Separate set · {bench.additional.clips.length} synthetic clips</h3>
+                    {bench.additional.enhanced.tp} changes found · {bench.additional.enhanced.fp} false alarms · {bench.additional.enhanced.fn} misses
+                  </div>
+                  {bench.additional.ocr_full_line && (
+                    <div className="rounded p-3" style={{background: "var(--bg-canvas)"}}>
+                      <h3 className="font-bold mb-1">OCR · {bench.additional.ocr_full_line.matched}/{bench.additional.ocr_full_line.expected} complete lines</h3>
+                      <details>
+                        <summary className="underline cursor-pointer">Inspect mismatches</summary>
+                        {bench.additional.clips.filter(c => c.ocr && !c.ocr.exact_line).map(c => (
+                          <p key={c.case}>{c.case} · expected “{c.ocr!.expected}” · read “{c.ocr!.observed.join(" / ") || "no text"}”</p>
+                        ))}
+                      </details>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* Per-Clip Table */}
-          <div className="rounded-lg border overflow-x-auto" style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}>
+          <div tabIndex={0} role="region" aria-label="Per-clip metrics" className="rounded-lg border overflow-x-auto" style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b" style={{ background: "var(--bg-elevated)", borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}>
@@ -103,7 +136,7 @@ export const EvaluationView: React.FC = () => {
                   <th className="py-2.5 px-3 font-semibold">Ref Events</th>
                   <th className="py-2.5 px-3 font-semibold">Baseline (TP/FP/FN)</th>
                   <th className="py-2.5 px-3 font-semibold">Enhanced (TP/FP/FN)</th>
-                  <th className="py-2.5 px-3 font-semibold">Time</th>
+                  <th className="py-2.5 px-3 font-semibold">{bench.previous ? "New detector" : "Time"}</th>
                 </tr>
               </thead>
               <tbody>
@@ -116,7 +149,7 @@ export const EvaluationView: React.FC = () => {
                     <td className="py-2 px-3 font-mono-tech text-[11px]" style={{ color: "var(--accent-primary)" }}>
                       {c.enhanced.tp} / {c.enhanced.fp} / {c.enhanced.fn}
                     </td>
-                    <td className="py-2 px-3 font-mono-tech text-[11px]" style={{ color: "var(--text-muted)" }}>{c.seconds}s</td>
+                    <td className="py-2 px-3 font-mono-tech text-[11px]" style={{ color: "var(--text-muted)" }}>{c.enhanced_seconds ?? c.seconds}s</td>
                   </tr>
                 ))}
               </tbody>

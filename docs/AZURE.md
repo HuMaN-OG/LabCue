@@ -60,3 +60,11 @@ Azure Vision 4.0 Read (`2024-02-01`) is optional and scheduled for retirement in
 Live probes bypass cached responses and leave the normal cache intact. Metered requests reserve local units first, including failed requests. A POST is sent once per reservation. A successful probe records its scope and time. Recheck after resource or credential changes. A model can legitimately omit uncertain cues.
 
 The controlled tests in [the handoff](HANDOFF.md) use mock HTTP responses for cloud contracts. No live Azure account was verified during that run.
+
+## Interpreting saved probes
+
+Missing settings show `not_configured`. Credentials without the required consent and approvals show `disabled`. A valid opted-in configuration can be `configured_untested` until a check runs. The dashboard identifies a successful voice-list, sample OCR or text-chat request separately. The speech recognition and synthesis operation checks require the explicit CLI procedure above. A blank sample OCR response is a failed check.
+
+Guard scopes result caches and saved probe identities to the provider configuration. A key, region, resource or deployment change prevents reusing the related result. Rotation leaves existing quota reservations intact. The browser receives the status, timestamp and sanitized details. It never needs a provider key.
+
+The latest handoff includes no live Azure result. For an authorized future run, keep the operation, deployment class, time, commit, number of returned phrases or lines, audio duration and reserved units. Exclude secrets, full endpoints, private transcripts and raw payloads from public evidence.

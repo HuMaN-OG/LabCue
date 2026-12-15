@@ -13,7 +13,7 @@ import { api } from "../api";
 import type { AzureOverview, AzureServiceState } from "../types";
 
 const STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  connected: { label: "Connected & Verified", color: "var(--accent-primary)" },
+  connected: { label: "Probe succeeded", color: "var(--accent-primary)" },
   configured_untested: { label: "Configured (Untested)", color: "var(--accent-warn)" },
   disabled: { label: "Disabled (Consent/Tier Off)", color: "var(--text-secondary)" },
   not_configured: { label: "Not Configured", color: "var(--text-muted)" },
@@ -76,7 +76,7 @@ export const AzureView: React.FC<{ onStatusRefresh?: () => void }> = ({ onStatus
             <h2 className="text-sm font-bold">{title}</h2>
             <span className="text-[11px] font-semibold inline-flex items-center gap-1" style={{ color: meta.color }}>
               {state.status === "connected" ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
-              {meta.label}
+              {state.status === "connected" && testKey === "speech" ? "Voice list reached" : state.status === "connected" && testKey === "foundry" ? "Text chat reached" : meta.label}
             </span>
           </div>
           <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>{subtitle}</p>
@@ -95,7 +95,7 @@ export const AzureView: React.FC<{ onStatusRefresh?: () => void }> = ({ onStatus
             style={{ borderColor: "var(--border-strong)", background: "var(--bg-elevated)" }}
           >
             {isTesting ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
-            {testKey === "speech" ? "Check voice list" : testKey === "foundry" ? "Check text chat" : "Verify Live"}
+            {testKey === "speech" ? "Check voice list" : testKey === "foundry" ? "Check text chat" : "Check sample OCR"}
           </button>}
         </div>
       </article>
@@ -108,7 +108,7 @@ export const AzureView: React.FC<{ onStatusRefresh?: () => void }> = ({ onStatus
         <div>
           <h1 className="text-xl font-bold tracking-tight">Azure AI Services &amp; Cloud Guard</h1>
           <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
-            Live service status, monthly local quota reservations, and explicit privacy consent.
+            Last probe results and local quotas. Each probe checks only the operation named on its button.
           </p>
         </div>
         <button

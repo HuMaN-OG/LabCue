@@ -29,7 +29,13 @@ export async function apiJson<T>(url: string, options?: RequestInit): Promise<T>
 }
 
 export const api = {
-  health: () => apiJson<HealthInfo>("/api/health"),
+  health: async (): Promise<HealthInfo> => {
+    const res = await fetch("/api/health");
+    if (!res.ok && res.status !== 503) throw new Error(await parseError(res));
+    const health = await res.json();
+    if (typeof health.ok !== "boolean") throw new Error("Invalid health response.");
+    return health;
+  },
   status: () => apiJson<CloudStatus>("/api/status"),
   azureOverview: () => apiJson<AzureOverview>("/api/azure/overview"),
   azureTest: (service: "speech" | "vision" | "foundry") =>
@@ -82,7 +88,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ provider, force_overwrite: forceOverwrite }),
     }),
-  reanalyze: (job: string, params: { mode: "offline" | "hybrid"; stt: string; tts: string; ocr: string }) =>
+  reanalyze: (job: string, params: { revision: number; mode: "offline" | "hybrid"; stt: string; tts: string; ocr: string }) =>
     apiJson<ProjectData>(`/api/projects/${job}/reanalyze`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -99,12 +105,13 @@ export const api = {
     cues: Array<{ id: number; text: string }>,
     voice: string,
     rate: number,
-    revision: number
+    revision: number,
+    fitPauses: boolean
   ) =>
     apiJson<{ job_id: string; project_id: string; status: string }>(`/api/${job}/render-async`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cues, voice, rate, revision }),
+      body: JSON.stringify({ cues, voice, rate, revision, fit_pauses: fitPauses }),
     }),
   jobStatus: (jobId: string) => apiJson<JobProgress>(`/api/jobs/${jobId}`),
   cancelJob: (jobId: string) => apiJson<JobProgress>(`/api/jobs/${jobId}/cancel`, { method: "POST" }),

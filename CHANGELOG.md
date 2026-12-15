@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased · Review integrity
+## Unreleased · Detect and review small changes
+
+- Inspect persistent local changes in the cue editor. Search OCR, nearby speech and narration. Restore withheld suggestions for review.
+- Compare both 4 Hz algorithms on identical video, review OCR failures and measure optional pause fitting separately.
+- Keep the MP4 on the source clock and offer paused playback for approved lines that do not fit.
+- Reject stale reanalysis, restore the previous record on failed catalog commits and report interrupted jobs without automatic retries.
+- Scope probe results and cached data to active settings. Improve plain SRT text, upload diagnostics and media readiness.
+- Add the [test record and next assignments](docs/HANDOFF.md).
+
+## Merged in PR 2 · Review integrity
 
 - Correct timed transcript text, protect pending edits and reject stale saves or renders in the studio.
 - Retain authored decisions and frame evidence through reanalysis. Clean up project job history on deletion.

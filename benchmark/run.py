@@ -3,6 +3,7 @@
 Expected event times follow fixture construction (not independent human ground truth).
 Run: python benchmark/run.py. No cloud calls or external datasets.
 """
+
 import json
 import os
 import sys
@@ -17,6 +18,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 import engine
+from benchmark import controls
 import media
 from timeline import optimized_schedule, overlap_seconds, schedule
 from tools.build_demo import _load_font, paint
@@ -144,11 +146,42 @@ def write_results(output):
         return fallback
 
 
+def compare(root, duration, reference, name, category):
+    row = dict(case=name, category=category, duration=duration, reference=reference)
+    for key, detect in (
+        ("baseline", lambda: media.sample_events(root, duration)),
+        ("previous", lambda: engine.detect(root, duration, limit=60, localized=False)),
+        ("enhanced", lambda: engine.detect(root, duration, limit=60)),
+    ):
+        start = time.perf_counter()
+        events = detect()
+        row[key + "_seconds"] = round(time.perf_counter() - start, 4)
+        row[key + "_times"] = times = [x["at"] for x in events]
+        row[key] = match(reference, times)
+    if category == "edit":
+        # Keep text recognition separate from timestamp scoring. Require the
+        # full changed line. Ignore whitespace only, retain symbols and case.
+        expected = controls.EDITS[name][1]
+        texts = [
+            s for cue in engine.annotate(events, [], root) for s in cue["new_text"]
+        ]
+        row["ocr"] = {
+            "expected": expected,
+            "observed": texts,
+            "exact_line": any(
+                "".join(s.split()) == "".join(expected.split()) for s in texts
+            ),
+        }
+    return row
+
+
 if __name__ == "__main__":
     rows = []
+
     # A request during an offline measurement is a failure, never a hardcoded zero.
     def no_network(*args, **kwargs):
         raise RuntimeError("Unexpected provider request during the offline benchmark")
+
     guard = patch("httpx.Client.send", side_effect=no_network)
     requests = guard.start()
     started = time.perf_counter()
@@ -156,23 +189,22 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
             make_clip(root, changes, duration, category)
-            start = time.perf_counter()
-            # Brief 250ms appearance is deliberately annotated as cosmetic, not meaningful.
             reference = [] if name == "brief cosmetic" else [at for at, _ in changes]
-            base = media.sample_events(root, duration)
-            enh = engine.detect(root, duration, limit=60)
-            rows.append(
-                {
-                    "case": name,
-                    "category": category,
-                    "duration": duration,
-                    "reference": reference,
-                    "baseline_times": [x["at"] for x in base],
-                    "enhanced_times": [x["at"] for x in enh],
-                    "baseline": match(reference, [x["at"] for x in base]),
-                    "enhanced": match(reference, [x["at"] for x in enh]),
-                    "seconds": round(time.perf_counter() - start, 3),
-                }
+            rows.append(compare(root, duration, reference, name, category))
+
+    extra = []
+    for name, reference in controls.cases():
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            controls.generate(root, name)
+            extra.append(
+                compare(
+                    root,
+                    controls.DURATION,
+                    reference,
+                    name,
+                    "edit" if reference else "control",
+                )
             )
     # Scheduling comparisons independent of detection fixtures.
     scheduling_scenarios = {
@@ -200,22 +232,35 @@ if __name__ == "__main__":
         for method in (schedule, optimized_schedule):
             result = method(sc["cues"], sc["protected"], sc["duration"])
             total_imp = sum(c["importance"] for c in sc["cues"])
-            narrated_imp = sum(c["importance"] for c in result if c["start"] is not None)
+            narrated_imp = sum(
+                c["importance"] for c in result if c["start"] is not None
+            )
             sched[scenario_name][method.__name__] = {
                 "narrated": sum(c["start"] is not None for c in result),
                 "total_cues": len(sc["cues"]),
                 "importance": narrated_imp,
-                "coverage_percent": round(100 * narrated_imp / total_imp, 1) if total_imp else None,
+                "coverage_percent": round(100 * narrated_imp / total_imp, 1)
+                if total_imp
+                else None,
                 "detected_overlap_seconds": overlap_seconds(result, sc["protected"]),
                 "rows": result,
             }
     output = {
         "fixture_type": "synthetic UI, code, slide, math, and diagram clips; reference timestamps are fixture construction marks, not independent human annotations",
-        "limitations": "Synthetic clips have clean transitions without camera shake, cursor noise, or real lecture audio; results do not represent real-world general accuracy.",
+        "limitations": "The additional synthetic suite includes controlled pointer motion and noise. Neither set measures real lecture accuracy or OCR correctness.",
         "tolerance_seconds": 0.5,
         "clips": rows,
         "baseline": totals(rows, "baseline"),
+        "previous": totals(rows, "previous"),
         "enhanced": totals(rows, "enhanced"),
+        "additional": {
+            "clips": extra,
+            "ocr_full_line": {
+                "matched": sum(r["ocr"]["exact_line"] for r in extra if "ocr" in r),
+                "expected": len(controls.EDITS),
+            },
+            **{key: totals(extra, key) for key in ("baseline", "previous", "enhanced")},
+        },
         "scheduling": sched,
         "wall_seconds": round(time.perf_counter() - started, 2),
         "human_description_evaluation": "pending",
@@ -227,7 +272,11 @@ if __name__ == "__main__":
             {
                 "output_file": str(out_file),
                 "baseline": output["baseline"],
+                "previous": output["previous"],
                 "enhanced": output["enhanced"],
+                "additional": {
+                    k: v for k, v in output["additional"].items() if k != "clips"
+                },
                 "wall_seconds": output["wall_seconds"],
                 "human_description_evaluation": output["human_description_evaluation"],
                 "azure_requests": output["azure_requests"],

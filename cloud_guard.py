@@ -18,6 +18,18 @@ def permitted(provider):
     )
 
 
+def _resource(kind):
+    """Partition successful checks and cached data when server settings change."""
+    names = {
+        "vision": ("VISION_ENDPOINT", "VISION_KEY"),
+        "speech": ("SPEECH_REGION", "SPEECH_STT_ENDPOINT", "SPEECH_KEY"),
+        "foundry": ("OPENAI_ENDPOINT", "OPENAI_DEPLOYMENT", "OPENAI_API_KEY"),
+    }
+    service = {"ocr": "vision", "tts": "speech", "stt": "speech", "recognition": "speech"}.get(kind, kind)
+    values = [os.getenv("AZURE_" + n, "").strip() for n in names[service]]
+    return hashlib.sha256(json.dumps([kind, *values]).encode()).hexdigest()
+
+
 class Guard:
     def __init__(self, root, *, use_cache=True):
         self.use_cache = use_cache
@@ -38,7 +50,9 @@ class Guard:
     def call(self, kind, units, key, request):
         if not permitted(kind):
             raise ServiceError("Cloud disabled: explicitly confirm consent and the resource tier.")
-        fingerprint = hashlib.sha256(key).hexdigest()
+        if kind not in LIMITS or not isinstance(units, int) or units <= 0:
+            raise ServiceError("Invalid quota reservation.")
+        fingerprint = hashlib.sha256(_resource(kind).encode() + key).hexdigest()
         month = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -72,7 +86,7 @@ class Guard:
                 "INSERT INTO checks(service,status,message,checked_at,details) VALUES(?,?,?,?,?) "
                 "ON CONFLICT(service) DO UPDATE SET status=excluded.status,message=excluded.message,"
                 "checked_at=excluded.checked_at,details=excluded.details",
-                (service, status, message[:300], now, json.dumps(details or {})),
+                (service, status, message[:300], now, json.dumps({"resource": _resource(service), "result": details or {}})),
             )
 
     def summary(self):
@@ -92,5 +106,6 @@ class Guard:
                         parsed = json.loads(det) if det else {}
                     except ValueError:
                         parsed = {}
-                    checks[svc] = {"status": st, "message": msg, "checked_at": ts, "details": parsed}
+                    if isinstance(parsed, dict) and parsed.get("resource") == _resource(svc):
+                        checks[svc] = {"status": st, "message": msg, "checked_at": ts, "details": parsed["result"]}
         return {"month": month, "usage": usage, "limits": dict(LIMITS), "cache_entries": cache_count, "checks": checks}

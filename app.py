@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -24,7 +24,7 @@ import media
 import storage
 from azure_services import SUPPORTED_VOICES, Azure, ServiceError, availability, missing
 from cloud_guard import Guard, permitted
-from timeline import captions, optimized_schedule, overlap_seconds, schedule
+from timeline import captions, fit_remaining, optimized_schedule, overlap_seconds, schedule
 
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
@@ -96,30 +96,22 @@ def public(folder, data):
 
 def _set_job_state(job_id, **updates):
     with JOB_LOCK:
-        state = JOB_STATES.setdefault(
-            job_id,
-            {
-                "job_id": job_id,
-                "status": "queued",
-                "stage": "queued",
-                "step": 0,
-                "total_steps": 7,
-                "message": "Queued for processing",
-                "cancel_requested": False,
-                "project_id": None,
-                "result": None,
-                "error": None,
-                "updated_at": time.time(),
-            },
-        )
-        state.update(updates, updated_at=time.time())
-        snap = dict(state)
-    job_dir = JOBS / "_jobs"
-    job_dir.mkdir(parents=True, exist_ok=True)
-    tmp = job_dir / f"{job_id}.{uuid.uuid4().hex}.tmp"
-    tmp.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf8")
-    os.replace(tmp, job_dir / f"{job_id}.json")
-    return snap
+        state = JOB_STATES.get(job_id, {
+            "job_id": job_id, "status": "queued", "stage": "queued",
+            "step": 0, "total_steps": 7, "message": "Queued for processing",
+            "cancel_requested": False, "project_id": None, "result": None, "error": None,
+        })
+        snap = {**state, **updates, "updated_at": time.time()}
+        job_dir = JOBS / "_jobs"
+        job_dir.mkdir(parents=True, exist_ok=True)
+        tmp = job_dir / f"{job_id}.{uuid.uuid4().hex}.tmp"
+        try:
+            tmp.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf8")
+            os.replace(tmp, job_dir / f"{job_id}.json")
+        finally:
+            tmp.unlink(missing_ok=True)
+        JOB_STATES[job_id] = snap
+        return dict(snap)
 
 
 def _get_job_state(job_id):
@@ -128,10 +120,23 @@ def _get_job_state(job_id):
     with JOB_LOCK:
         if job_id in JOB_STATES:
             return dict(JOB_STATES[job_id])
-    path = JOBS / "_jobs" / f"{job_id}.json"
-    if not path.is_file():
-        raise HTTPException(404, "Job not found.")
-    return json.loads(path.read_text("utf8"))
+        path = JOBS / "_jobs" / f"{job_id}.json"
+        if not path.is_file():
+            raise HTTPException(404, "Job not found.")
+        state = json.loads(path.read_text("utf8"))
+        # In single-worker mode, a disk-only running job lost its worker on restart.
+        if state.get("status") in {"queued", "running"}:
+            note = "Processing was interrupted. Check saved projects before retrying. No automatic retry was made."
+            state.update(status="failed", stage="interrupted", error=note, message=note)
+            state.pop("job_id", None)
+            return _set_job_state(job_id, **state)
+        return state
+
+
+def _job_error(exc):
+    if isinstance(exc, (media.MediaError, ServiceError)):
+        return str(exc)
+    return "Processing failed. Check available disk space and media tools before retrying."
 
 
 def _is_cancelled(job_id):
@@ -271,6 +276,7 @@ def _project_write(job: str, revision: int | None = None):
 
 
 class Selection(BaseModel):
+    fit_pauses: bool = False
     revision: int | None = Field(default=None, ge=0)
     cues: list[Edit] = Field(max_length=60)
     voice: str = Field(default="en-US-JennyNeural", max_length=64)
@@ -289,7 +295,7 @@ def _validate_selection(folder, selection):
         raise HTTPException(409, "Save the approved cue selection before rendering.")
 
 
-def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None):
+def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None, fit_pauses=False):
     data = record(folder)
     known = {c["id"]: c for c in data["cues"]}
     chosen = {e.id: " ".join(e.text.split()) for e in edits}
@@ -326,17 +332,48 @@ def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None):
         if job_id:
             _set_job_state(job_id, status="running", stage="scheduling", step=2, total_steps=4, message="Scheduling narration inside protected pauses")
         algorithm = optimized_schedule if data["mode"] in ("offline", "hybrid") else schedule
-        placed = algorithm(measured, data["phrases"] + data["busy"], data["duration"])
+        protected = data["phrases"] + data["busy"]
+        original = algorithm(measured, protected, data["duration"])
+
+        def shorten(idx, multiplier):
+            if _is_cancelled(job_id):
+                raise media.MediaError("Render cancelled by user.")
+            fitted = output / f"fit-{idx}.wav"
+            media.apply_rate(output / f"cue-{idx}.wav", fitted, rate=multiplier)
+            return media.voice_length(fitted)
+
+        placed = fit_remaining(original, protected, data["duration"], rate=rate,
+                               shorten=shorten if fit_pauses else None, strict=algorithm is schedule)
+        for row in placed:
+            idx = row["id"]
+            wav = output / f"cue-{idx}.wav"
+            fitted = output / f"fit-{idx}.wav"
+            if "tempo_multiplier" in row:
+                os.replace(fitted, wav)
+            else:
+                fitted.unlink(missing_ok=True)
+            if row["start"] is None:
+                # Reuse synthesis for optional paused playback in the local player.
+                row["pause_audio"] = f"pause-{idx}.wav"
+                os.replace(wav, output / row["pause_audio"])
+        if _is_cancelled(job_id):
+            raise media.MediaError("Render cancelled by user.")
         if overlap_seconds(placed, data["phrases"] + data["busy"]):
             raise media.MediaError("Narration overlaps a protected interval; export stopped.")
         data["scheduler"] = {
             "method": algorithm.__name__,
+            "fit_pauses": fit_pauses,
+            "selected": len(placed),
+            "original_narrated": sum(c["start"] is not None for c in original),
+            "narrated": sum(c["start"] is not None for c in placed),
             "detected_speech_overlap_seconds": overlap_seconds(placed, data["phrases"] + data["busy"]),
         }
 
         if job_id:
             _set_job_state(job_id, status="running", stage="mixing", step=3, total_steps=4, message="Mixing accessible MP4 and description audio track")
         media.mix(folder / "source.mp4", output, placed, data["duration"])
+        if _is_cancelled(job_id):
+            raise media.MediaError("Render cancelled by user.")
         captions(output / "captions.vtt", data["phrases"], placed)
         for cue in data["cues"]:
             if cue["id"] in chosen:
@@ -391,11 +428,20 @@ def demo_media(name: str):
 
 
 @app.get("/api/health")
-def health():
-    JOBS.mkdir(parents=True, exist_ok=True)
-    writable = os.access(JOBS, os.W_OK)
+def health(response: Response):
+    try:
+        JOBS.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=JOBS) as probe:
+            probe.write(b"ready")
+            probe.flush()
+        writable = True
+    except OSError:
+        writable = False
+    ready = writable and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
+    if not ready:
+        response.status_code = 503
     return {
-        "ok": writable and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe")),
+        "ok": ready,
         "ffmpeg": bool(shutil.which("ffmpeg")),
         "ffprobe": bool(shutil.which("ffprobe")),
         "tesseract": bool(shutil.which("tesseract")),
@@ -478,6 +524,9 @@ class AzureTestRequest(BaseModel):
 def azure_test(req: AzureTestRequest):
     guard = Guard(JOBS, use_cache=False)
     svc = req.service
+    check = azure_overview()["services"]["speech_tts" if svc == "speech" else svc]
+    if check["status"] in {"not_configured", "disabled"} and not check["checked_at"]:
+        return {"service": svc, **check}
     try:
         if svc == "speech":
             info = Azure(providers=("speech",), guard=guard).verify_speech()
@@ -491,6 +540,8 @@ def azure_test(req: AzureTestRequest):
                 raise ServiceError("Cloud disabled: confirm consent and Vision F0 tier first.")
             v = Vision(JOBS, use_cache=False)
             lines = v.read(ROOT / "demo/after-2.jpg")
+            if not any(line.strip() for line in lines):
+                raise ServiceError("Vision returned no text for the sample frame.")
             info = {"ocr_lines": len(lines)}
             msg = f"Verified Azure Vision Read on sample frame ({len(lines)} lines)."
             guard.record_check("vision", "connected", msg, info)
@@ -565,13 +616,20 @@ async def hybrid_upload(req: Request):
 
 
 async def _stream_upload(req: Request, folder: Path):
+    declared = req.headers.get("content-length")
+    detail = f"The maximum upload size is {MAX_BYTES:,} bytes."
+    if declared is not None:
+        if not re.fullmatch(r"[0-9]{1,20}", declared):
+            raise HTTPException(400, "Invalid upload length.")
+        if int(declared) > MAX_BYTES:
+            raise HTTPException(413, detail)
     source = folder / "incoming.mov"
     size = 0
     with source.open("wb") as stream:
         async for block in req.stream():
             size += len(block)
             if size > MAX_BYTES:
-                raise HTTPException(413, "The maximum upload size is 200 MiB.")
+                raise HTTPException(413, detail)
             stream.write(block)
     if size == 0:
         raise HTTPException(422, "Choose a video first.")
@@ -632,7 +690,6 @@ async def start_async_analyze(req: Request):
 
     title = req.query_params.get("title", "My tutorial").strip()[:120] or "My tutorial"
     job_id = uuid.uuid4().hex
-    _set_job_state(job_id, status="queued", stage="queued", step=0, total_steps=7, message="Upload complete; starting analysis", project_id=folder.name)
 
     def worker():
         try:
@@ -641,18 +698,26 @@ async def start_async_analyze(req: Request):
             _set_job_state(job_id, status="completed", stage="ready", step=7, total_steps=7, message="Analysis complete", project_id=folder.name, result=result)
         except BaseException as exc:
             cancelled = _is_cancelled(job_id)
-            shutil.rmtree(folder, ignore_errors=True)
+            if not (folder / "project.json").exists():
+                shutil.rmtree(folder, ignore_errors=True)
             _set_job_state(
                 job_id,
                 status="cancelled" if cancelled else "failed",
                 stage="cancelled" if cancelled else "failed",
-                message="Processing cancelled." if cancelled else str(exc),
-                error=str(exc),
+                message="Processing cancelled." if cancelled else _job_error(exc),
+                error=_job_error(exc),
             )
         finally:
             slots.release()
 
-    threading.Thread(target=worker, daemon=True).start()
+    try:
+        _set_job_state(job_id, status="queued", stage="queued", step=0, total_steps=7, message="Upload complete; starting analysis", project_id=folder.name)
+        threading.Thread(target=worker, daemon=True).start()
+    except BaseException:
+        slots.release()
+        shutil.rmtree(folder, ignore_errors=True)
+        _discard_job(job_id)
+        raise
     return {"job_id": job_id, "project_id": folder.name, "status": "queued"}
 
 
@@ -663,8 +728,17 @@ def job_status(job_id: str):
 
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str):
-    _get_job_state(job_id)
-    return _set_job_state(job_id, cancel_requested=True, message="Cancellation requested")
+    with JOB_LOCK:
+        state = _get_job_state(job_id)
+        if state["status"] not in {"queued", "running"}:
+            return state
+        return _set_job_state(job_id, cancel_requested=True, message="Cancellation requested")
+
+
+def _discard_job(job_id):
+    with JOB_LOCK:
+        JOB_STATES.pop(job_id, None)
+        (JOBS / "_jobs" / f"{job_id}.json").unlink(missing_ok=True)
 
 
 @app.get("/api/{job}/media/{name}")
@@ -706,7 +780,7 @@ def export(job: str, selection: Selection):
     try:
         folder = find_job(job)
         _validate_selection(folder, selection)
-        return render(folder, selection.cues, voice=selection.voice, rate=selection.rate)
+        return render(folder, selection.cues, voice=selection.voice, rate=selection.rate, fit_pauses=selection.fit_pauses)
     finally:
         slots.release()
 
@@ -718,7 +792,7 @@ def export_async(job: str, selection: Selection):
         raise HTTPException(429, "A media processing job is busy. Try again shortly.")
     def worker():
         try:
-            res = render(folder, selection.cues, voice=selection.voice, rate=selection.rate, job_id=job_id)
+            res = render(folder, selection.cues, voice=selection.voice, rate=selection.rate, job_id=job_id, fit_pauses=selection.fit_pauses)
             _set_job_state(job_id, status="completed", stage="ready", step=4, total_steps=4, message="Export ready", project_id=folder.name, result=res)
         except BaseException as exc:
             cancelled = _is_cancelled(job_id)
@@ -726,20 +800,21 @@ def export_async(job: str, selection: Selection):
                 job_id,
                 status="cancelled" if cancelled else "failed",
                 stage="cancelled" if cancelled else "failed",
-                message="Render cancelled." if cancelled else str(exc),
-                error=str(exc),
+                message="Render cancelled." if cancelled else _job_error(exc),
+                error=_job_error(exc),
             )
         finally:
             slots.release()
 
+    job_id = uuid.uuid4().hex
     try:
         _validate_selection(folder, selection)
-        job_id = uuid.uuid4().hex
         _set_job_state(job_id, status="queued", stage="queued", step=0, total_steps=4,
                        message="Queued for rendering", project_id=folder.name)
         threading.Thread(target=worker, daemon=True).start()
     except BaseException:
         slots.release()
+        _discard_job(job_id)
         raise
     return {"job_id": job_id, "project_id": folder.name, "status": "queued"}
 
@@ -747,7 +822,7 @@ def export_async(job: str, selection: Selection):
 @app.get("/api/{job}/exports/{version}/{name}")
 def artifact(job: str, version: str, name: str):
     folder = find_job(job)
-    if not re.fullmatch("[0-9a-f]{32}", version) or name not in exports.FILES:
+    if not re.fullmatch("[0-9a-f]{32}", version) or (name not in exports.FILES and not re.fullmatch(r"pause-[1-9][0-9]*\.wav", name)):
         raise HTTPException(404)
     path = folder / version / name
     if not (path.parent / "review.json").is_file() or not path.is_file():
@@ -869,6 +944,8 @@ def _save_review(job, review):
         target = known[c.id]
         if target.get("text") != c.text:
             target["human_edited"] = True
+            target.pop("withheld_reason", None)
+            target.pop("withheld_suggestion", None)
         updates = {"text": c.text, "review_status": c.review_status}
         if c.at is not None:
             if c.at > data["duration"]:
@@ -974,6 +1051,10 @@ def regenerate_cue(job: str, cue_id: int, body: RegenerateRequest):
             "provider": provider,
             "project": public(folder, data),
         }
+    if body.provider == "local":
+        cue.update(copy_cue)
+    for key in ("withheld_suggestion", "withheld_reason"):
+        cue.pop(key, None)
     cue.update(
         {
             "text": proposed_text,
@@ -996,6 +1077,7 @@ def regenerate_cue(job: str, cue_id: int, body: RegenerateRequest):
 
 
 class ReanalyzeRequest(BaseModel):
+    revision: int | None = Field(default=None, ge=0)
     mode: str = Field(default="offline", pattern="^(offline|hybrid)$")
     stt: str = Field(default="local", pattern="^(local|azure)$")
     tts: str = Field(default="local", pattern="^(local|azure)$")
@@ -1017,6 +1099,7 @@ def reanalyze_project(job: str, body: ReanalyzeRequest):
     try:
         folder = find_job(job)
         data = record(folder)
+        _check_revision(data, body.revision)
         src = folder / "source.mp4"
         if not src.is_file():
             raise HTTPException(404, "Source video missing.")

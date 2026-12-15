@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState } from "react";
+import type { Cue, ExportVersion } from "../types";
+
+interface Props {
+  job: string;
+  latest: ExportVersion;
+  described: boolean;
+}
+
+// A listening option local to the player. The exported timeline stays unchanged.
+export function DescriptionPlayer({ job, latest, described }: Props) {
+  const video = useRef<HTMLVideoElement>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const heard = useRef(new Set<number>());
+  const [extended, setExtended] = useState(false);
+  const [speaking, setSpeaking] = useState<Cue | null>(null);
+  const [warning, setWarning] = useState("");
+  const base = "/api/" + job + "/exports/" + latest.version + "/";
+  const remaining = latest.cues.filter(c => c.start == null && c.pause_audio);
+
+  useEffect(() => () => {
+    audio.current?.pause();
+    audio.current = null;
+  }, []);
+
+  function stop(resume = false) {
+    audio.current?.pause();
+    audio.current = null;
+    setSpeaking(null);
+    if (resume) void video.current?.play().catch(() => setWarning("Press Play to resume the lesson."));
+  }
+
+  function resetAfterSeek() {
+    stop();
+    const time = video.current?.currentTime ?? 0;
+    heard.current = new Set(remaining.filter(c => c.at < time - .05).map(c => c.id));
+  }
+
+  function checkCue() {
+    const player = video.current;
+    if (!player || !extended || audio.current || player.seeking || player.paused) return;
+    const cue = remaining.find(c => !heard.current.has(c.id) && c.at <= player.currentTime);
+    if (!cue) return;
+    heard.current.add(cue.id);
+    player.pause();
+    const line = new Audio(base + cue.pause_audio);
+    line.volume = player.volume;
+    line.muted = player.muted;
+    audio.current = line;
+    setSpeaking(cue);
+    setWarning("");
+    line.onended = () => { if (audio.current === line) stop(true); };
+    const failed = () => {
+      if (audio.current !== line) return;
+      stop();
+      setWarning("Description unavailable. Read the cue below or press Play to continue.");
+    };
+    line.onerror = failed;
+    void line.play().catch(failed);
+  }
+
+  return (
+    <>
+      <video
+        ref={video} controls playsInline
+        aria-label={described ? "Described lesson" : "Original lesson"}
+        poster={"/api/" + job + "/media/poster.jpg"}
+        className="w-full aspect-video bg-black"
+        src={described ? base + "described.mp4" : "/api/" + job + "/media/source.mp4"}
+        onTimeUpdate={checkCue}
+        onSeeking={resetAfterSeek}
+        onPlay={() => { if (audio.current) stop(); }}
+        onVolumeChange={e => {
+          if (audio.current) {
+            audio.current.volume = e.currentTarget.volume;
+            audio.current.muted = e.currentTarget.muted;
+          }
+        }}
+        onError={() => setWarning("Video unavailable. Reopen the project or regenerate the export.")}
+      >
+        {described && <track kind="captions" label="English captions" srcLang="en" src={base + "captions.vtt"} default />}
+      </video>
+      {described && remaining.length > 0 && (
+        <div className="px-4 py-3 space-y-1.5 text-xs">
+          <label className="flex items-center gap-2 cursor-pointer font-semibold">
+            <input type="checkbox" checked={extended} onChange={e => {
+              if (audio.current) stop(true);
+              setExtended(e.target.checked);
+              resetAfterSeek();
+            }} />
+            Pause to read missed descriptions ({remaining.length})
+          </label>
+          <p style={{ color: "var(--text-secondary)" }}>
+            During playback the lesson pauses for each extra line, then resumes. The MP4 keeps its original timing.
+          </p>
+          <div aria-live="polite">
+            {speaking && (
+              <div className="space-y-1">
+                <p>Reading cue #{speaking.id} · {speaking.text}</p>
+                <button type="button" className="underline cursor-pointer p-1" onClick={() => stop(true)}>
+                  Skip description
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {warning && <p role="alert" className="text-xs p-3">{warning}</p>}
+    </>
+  );
+}

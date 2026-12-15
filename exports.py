@@ -1,5 +1,6 @@
 import csv
 import json
+import re
 from html import escape
 from timeline import stamp
 
@@ -13,6 +14,11 @@ FILES = {
     "events.csv",
     "report.html",
 }
+
+
+def _srt_text(value):
+    # SRT players often display entities literally. Only escape tag-shaped strings.
+    return re.sub(r"</?[a-zA-Z][^<>]*>", lambda m: escape(m[0], quote=False), " ".join(value.split()))
 
 
 def write(root, data, placed):
@@ -32,7 +38,7 @@ def write(root, data, placed):
     ]
     (root / "captions.srt").write_text(
         "\n\n".join(
-            f'{i}\n{stamp(a).replace(".",",")} --> {stamp(b).replace(".",",")}\n{escape(" ".join(t.split()), quote=False)}'
+            f'{i}\n{stamp(a).replace(".",",")} --> {stamp(b).replace(".",",")}\n{_srt_text(t)}'
             for i, (a, b, t) in enumerate(sorted(entries), 1)
         )
         + "\n",
@@ -66,6 +72,8 @@ def write(root, data, placed):
         + escape(data["title"])
         + "</h1><h2>Coverage estimate (not certification)</h2><pre>"
         + escape(json.dumps(report["coverage"], indent=2))
+        + "</pre><h2>Narration in the MP4</h2><pre>"
+        + escape(json.dumps(report.get("scheduler", {}), indent=2))
         + "</pre><h2>Accessible transcript</h2><pre>"
         + escape("\n".join(text))
         + "</pre></html>",

@@ -22,3 +22,19 @@ git diff --check
 When changing recognition, set `LABCUE_REQUIRE_ASR=yes` for the test run. Install the English model files first. When changing detection or scheduling, run `python benchmark/run.py` and `python tools/long_smoke.py`. Inspect benchmark changes before committing. Use a temporary screenshot directory during development to protect the documented baseline.
 
 Describe which checks used real media, mock HTTP or live Azure in the pull request. Include a screenshot for visible UI changes. For new API fields, check older project records and document how existing clients behave.
+
+## Reproducing the extended checks
+
+Use a new virtual environment and the native prerequisites listed in the README. Install Playwright in that environment. Run the full upload suite and the optional accessibility pass against disposable projects.
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python tools/browser_smoke.py --screenshots /tmp/labcue-check
+npm install --prefix /tmp/labcue-axe --no-save axe-core@4.14.1
+python tools/browser_smoke.py --skip-upload --screenshots /tmp/labcue-axe-shots --axe /tmp/labcue-axe/node_modules/axe-core/axe.min.js
+```
+
+Use a trusted local axe bundle. The optional pass runs on the temporary loopback server. It checks eight views at five widths and three theme or viewport combinations. Also test keyboard navigation and review audio with a listener.
+
+For the [evaluation protocol](docs/EVALUATION.md), keep the original fixtures and scoring code unchanged. Put new scenarios in a separate family. Save results outside the working tree with `LABCUE_BENCHMARK_OUT` while investigating. Report false alarms, misses and incomplete text even when the timing score improves.

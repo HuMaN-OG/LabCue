@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
+def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True, axe_path=None):
     shot_dir.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -71,6 +71,14 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
         if pause_btn.count():
             pause_btn.click()
 
+        page.get_by_role("button", name="Search cues").click()
+        search = page.get_by_role("searchbox")
+        search.fill("unmatched phrase")
+        page.get_by_role("button", name="Clear filters").click()
+        search.fill("attention")
+        assert page.get_by_text("1 found", exact=True).is_visible()
+        search.press("Escape")
+
         # 4. Select cue, edit description, approve, save review
         editor = page.locator("#cue-desc-editor")
         editor.wait_for(timeout=10000)
@@ -93,6 +101,13 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
         page.get_by_label("Cue timestamp in seconds").scroll_into_view_if_needed()
         page.screenshot(path=str(shot_dir / "11-review-transcript.png"))
         page.set_viewport_size({"width": 1440, "height": 900})
+
+        # A line too late for an in-video gap must stay available in the player.
+        page.get_by_role("button", name="#4 ·").click()
+        page.get_by_label("Cue timestamp in seconds").fill("23")
+        editor.fill("A download confirmation appears.")
+        page.get_by_role("button", name="Approve", exact=True).click()
+        page.get_by_role("checkbox", name="Fit short pauses").check()
 
         # Invalid review must keep the editor open and abort render before submission.
         starts = []
@@ -147,6 +162,17 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
             assert (Path(tmp) / "description-track.wav").read_bytes()[:4] == b"RIFF"
             assert (Path(tmp) / "described.mp4").read_bytes()[4:8] == b"ftyp"
             assert json.loads((Path(tmp) / "review.json").read_text("utf8"))["transcript"][0]["edited"]
+        pause_option = page.get_by_role("checkbox", name="Pause to read missed descriptions")
+        pause_option.check()
+        page.locator("video").evaluate("v => {v.currentTime=22.6; return v.play()}")
+        page.get_by_text("Reading cue #4", exact=False).wait_for(timeout=10000)
+        assert page.locator("video").evaluate("v => v.paused")
+        page.screenshot(path=str(shot_dir / "13-paused-description.png"))
+        page.wait_for_function("!document.querySelector('video').paused", timeout=15000)
+        page.locator("video").evaluate("v => v.pause()")
+        page.get_by_role("button", name="Original", exact=True).click()
+        assert not pause_option.count()
+        page.get_by_role("button", name="Described", exact=True).click()
         page.screenshot(path=str(shot_dir / "05-exports.png"), full_page=True)
 
         # 8. Refresh & Reopen from Project Library
@@ -168,6 +194,30 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
             page.get_by_role("button", name="Start Analysis").click()
             page.get_by_role("heading", name="Cue Inspector").wait_for(timeout=60000)
 
+            # Generate a tiny operator replacement and inspect the evidence
+            # in the actual editor. The detector does not consume the label.
+            sys.path.insert(0, str(ROOT))
+            from benchmark import controls
+
+            with tempfile.TemporaryDirectory() as sample:
+                controls.generate(Path(sample), "operator")
+                page.get_by_role("button", name="Import Video").click()
+                pick = page.locator("input[type='file']")
+                pick.set_input_files({"name": "empty.mp4", "mimeType": "video/mp4", "buffer": b""})
+                page.get_by_role("button", name="Start Analysis").click()
+                page.get_by_role("alert").filter(has_text="empty").wait_for()
+                pick.set_input_files(str(Path(sample) / "raw.mp4"))
+                page.get_by_label("Project title").fill("Code review · comparison operator")
+                page.get_by_role("button", name="Start Analysis").click()
+                page.get_by_role("heading", name="Cue Inspector").wait_for(timeout=60000)
+                page.get_by_role("button", name="Uncertain", exact=False).click()
+                page.get_by_role("button", name="#1 ·").click()
+                page.get_by_role("button", name="Zoom to change").click()
+                page.get_by_text("Limited evidence", exact=False).wait_for()
+                page.get_by_role("button", name="Show full frames").scroll_into_view_if_needed()
+                page.wait_for_timeout(400)
+                page.screenshot(path=str(shot_dir / "14-local-edit.png"))
+
         # 10. Azure Dashboard, Evaluation, Settings
         page.get_by_role("button", name="AI Services").click()
         page.get_by_role("heading", name="Azure AI Services", exact=False).wait_for(timeout=10000)
@@ -175,6 +225,8 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
 
         page.get_by_role("button", name="Evaluation").click()
         page.get_by_role("heading", name="Evaluation & Engineering Insights").wait_for(timeout=10000)
+        page.get_by_text("Inspect mismatches", exact=True).click()
+        assert page.locator("details[open]").count() > 0
         page.screenshot(path=str(shot_dir / "08-evaluation.png"), full_page=True)
 
         page.get_by_role("button", name="Settings").click()
@@ -206,6 +258,9 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True):
         assert a11y["h1Count"] == 1, f"Expected 1 h1, got {a11y}"
 
         assert not errors, f"Console/page errors detected: {errors}"
+        if axe_path:
+            from accessibility import check_views
+            check_views(browser, base_url, axe_path)
         browser.close()
         print(f"Browser E2E & visual checks passed cleanly. Screenshots saved in {shot_dir}")
 
@@ -215,8 +270,11 @@ if __name__ == "__main__":
     parser.add_argument("--url", default="")
     parser.add_argument("--screenshots", default=str(ROOT / "docs/screenshots"))
     parser.add_argument("--skip-upload", action="store_true")
+    parser.add_argument("--axe", type=Path, help="Trusted local axe.min.js for optional accessibility scans")
     args = parser.parse_args()
 
+    if args.url and args.axe:
+        parser.error("Run --axe on the built-in disposable server without --url")
     if args.url:
         run_smoke(args.url, Path(args.screenshots), test_upload=not args.skip_upload)
     else:
@@ -238,7 +296,7 @@ if __name__ == "__main__":
                             break
                     except OSError:
                         time.sleep(0.25)
-                run_smoke(f"http://127.0.0.1:{port}", Path(args.screenshots), test_upload=not args.skip_upload)
+                run_smoke(f"http://127.0.0.1:{port}", Path(args.screenshots), test_upload=not args.skip_upload, axe_path=args.axe)
             finally:
                 server.terminate()
                 server.wait(timeout=10)

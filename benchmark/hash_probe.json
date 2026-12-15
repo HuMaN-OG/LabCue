@@ -1,0 +1,85 @@
+{
+  "samples_seconds": [
+    1,
+    3
+  ],
+  "bits": 63,
+  "cases": [
+    {
+      "case": "digit in output",
+      "edit": true,
+      "hamming": 0
+    },
+    {
+      "case": "operator",
+      "edit": true,
+      "hamming": 0
+    },
+    {
+      "case": "function call",
+      "edit": true,
+      "hamming": 0
+    },
+    {
+      "case": "power",
+      "edit": true,
+      "hamming": 0
+    },
+    {
+      "case": "decimal",
+      "edit": true,
+      "hamming": 0
+    },
+    {
+      "case": "slide footer",
+      "edit": true,
+      "hamming": 0
+    },
+    {
+      "case": "status",
+      "edit": true,
+      "hamming": 0
+    },
+    {
+      "case": "line added",
+      "edit": true,
+      "hamming": 8
+    },
+    {
+      "case": "sign",
+      "edit": true,
+      "hamming": 0
+    },
+    {
+      "case": "unchanged",
+      "edit": false,
+      "hamming": 0
+    },
+    {
+      "case": "blinking caret",
+      "edit": false,
+      "hamming": 0
+    },
+    {
+      "case": "pointer travel",
+      "edit": false,
+      "hamming": 2
+    },
+    {
+      "case": "brief toast",
+      "edit": false,
+      "hamming": 0
+    },
+    {
+      "case": "sensor noise",
+      "edit": false,
+      "hamming": 0
+    },
+    {
+      "case": "parked pointer",
+      "edit": false,
+      "hamming": 2
+    }
+  ],
+  "edits_with_identical_hash": 8
+}

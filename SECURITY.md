@@ -1,0 +1,19 @@
+# Security and privacy
+
+LabCue is intended for one trusted reviewer on a local machine. Anyone who can access the service can interact with the workspace. Host and origin checks reduce accidental exposure. They do not establish identity. Keep host ports on loopback, run one worker and avoid public tunnels.
+
+## Data and retention
+
+- Uploads are counted as they arrive. The default limits are 200 MiB and 300 seconds. FFprobe validates the MOV family and video dimensions. Normalized videos are bounded to 1280×720, with local audio extraction.
+- The working directory defaults to `data/` or `/app/data` inside Docker. It can contain normalized videos, evidence images, waveform data, transcripts, user text, preview audio, versioned exports, player-only WAVs, job snapshots and provider responses. Protect it as sensitive data.
+- Saved projects remain until deleted. New exports can coexist with previous versions. There is no automatic expiry. Monitor free space and remove unused projects from **Projects** after saving any wanted files.
+- Deleting a project removes its workspace, catalog entry and matching job records and clears the shared provider cache. Monthly quota usage is preserved. Copies, downloaded files and backups have their own retention. File deletion does not guarantee secure erasure.
+- A crash can leave partial folders or media. Stop the service, back up the volume and reconcile records against the project catalog and job states before cleaning abandoned files. Never remove the active SQLite files or reset the quota database to recover space.
+
+## Cloud handling
+
+Keep `.env` outside Git and images. Only upload recordings you have permission to process. Check selected providers and consent before any live probe. Cache entries and verification records are scoped to the provider settings. Rotating credentials prevents reusing old results. Review [cloud guard details](docs/AZURE.md) and use resource-side budgets and alerts.
+
+## Reporting
+
+Use private vulnerability reporting on the repository if enabled. Otherwise contact the maintainer privately. Include the commit, environment, observed behavior and a minimal synthetic example. Exclude secrets, provider payloads, private media, transcripts and account identifiers. Follow [the hosting checklist](docs/DEPLOYMENT.md) before any shared deployment.

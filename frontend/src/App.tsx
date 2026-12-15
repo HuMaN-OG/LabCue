@@ -63,6 +63,7 @@ export const App: React.FC = () => {
   const [dirty, setDirty] = useState(false);
 
   const [voice, setVoice] = useState("en-US-JennyNeural");
+  const [fitPauses, setFitPauses] = useState(false);
   const [rate, setRate] = useState(1.0);
 
   const [busyDemo, setBusyDemo] = useState(false);
@@ -270,7 +271,7 @@ export const App: React.FC = () => {
     setRenderStatusMsg("Starting synthesis and scheduling…");
 
     try {
-      const started = await api.renderAsync(target.job, approved, voice, rate, target.revision);
+      const started = await api.renderAsync(target.job, approved, voice, rate, target.revision, fitPauses);
       renderPollRef.current = window.setInterval(async () => {
         try {
           const st = await api.jobStatus(started.job_id);
@@ -281,7 +282,7 @@ export const App: React.FC = () => {
             const refreshed = await api.getProject(target.job);
             setProject(refreshed);
             setRendering(false);
-            setRenderStatusMsg(`Export ready (${exp.cues.filter((c) => c.start != null).length} narrated).`);
+            setRenderStatusMsg(`Export ready (${exp.cues.filter((c) => c.start != null).length} of ${exp.cues.length} narrated in MP4).`);
             announce("Described video export ready.");
             void refreshMeta();
           } else if (st.status === "failed" || st.status === "cancelled") {
@@ -577,6 +578,8 @@ export const App: React.FC = () => {
               rate={rate}
               onVoiceChange={setVoice}
               onRateChange={setRate}
+              fitPauses={fitPauses}
+              onFitPauses={setFitPauses}
               onUpdateCues={updateCues}
               onSaveReview={async () => {
                 await saveReview();
@@ -623,6 +626,8 @@ export const App: React.FC = () => {
               renderStatusMsg={renderStatusMsg}
               onRender={handleRender}
               onGoStudio={() => setView("studio")}
+              fitPauses={fitPauses}
+              onFitPauses={setFitPauses}
             />
           )}
 
