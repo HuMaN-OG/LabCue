@@ -1,0 +1,22 @@
+{
+  "scope": "Synthetic repeated local speech, supplied cue times, measured audible spans. No ASR or vision scoring.",
+  "audible_spans": 5,
+  "standard_before_fit": 0,
+  "standard_seconds_to_render": 1.33,
+  "additional_seconds_to_render": 3.68,
+  "selected": 6,
+  "standard_narrated": 0,
+  "insertions": 6,
+  "matching_inserted_captions": 6,
+  "source_seconds": 24,
+  "extended_seconds": 40.542,
+  "retained_audio_similarity": 0.999694,
+  "inserted_audio_similarities": [
+    0.999887,
+    0.999998,
+    0.999969,
+    0.999974,
+    0.999984,
+    0.999982
+  ]
+}

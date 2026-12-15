@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import threading
 import time
 import wave
@@ -17,6 +18,7 @@ import extended
 import media
 import storage
 from timeline import stamp
+from tools.verify_extended import find_version, verify
 
 
 def _wait(client, request):
@@ -223,3 +225,21 @@ def test_preserves_mixed_line_and_splits_only_spanning_captions():
         ("C", 0, 2),
         ("C", 3.25, 4.25),
     ]
+
+
+def test_offline_verification_is_aggregate_and_detects_missing_caption(project, monkeypatch):
+    api, root, _, url = project
+    assert _wait(api, api.post(url))["status"] == "completed"
+    monkeypatch.setenv("LABCUE_DATA_DIR", str(root.parent.parent))
+    assert find_version(root.name[:8]) == root
+    with pytest.raises(ValueError):
+        find_version("../project")
+    vtt = root / "extended" / "extended.vtt"
+    vtt.write_text(vtt.read_text("utf8").replace("Step &lt; 3", "Wrong cue"), "utf8")
+    result = verify(root)
+    assert result["matching_inserted_captions"] == 5
+    assert result["retained_audio_similarity"] > 0.95
+    assert len(result["inserted_audio_similarities"]) == 6
+    assert min(result["inserted_audio_similarities"]) > 0.95
+    output = json.dumps(result)
+    assert not any(word in output for word in ("Instructor", "Step", "Wrong cue", str(root), root.name))

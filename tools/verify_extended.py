@@ -1,0 +1,145 @@
+"""Read a local LabCue export and report timing and waveform evidence without user text."""
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+from html import escape
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import media
+from timeline import stamp
+
+RATE = 24000
+
+
+def _decode(path):
+    args = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-protocol_whitelist",
+        "file,pipe",
+        "-f",
+        "wav" if path.suffix == ".wav" else "mov",
+        "-i",
+        path,
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        str(RATE),
+        "-f",
+        "s16le",
+        "pipe:1",
+    ]
+    return np.frombuffer(media.run(args).stdout, dtype="<i2")
+
+
+def _similarity(pairs):
+    # Cosine similarity at zero lag. Accumulate per block to bound float storage.
+    aa = ab = bb = 0.0
+    for left, right in pairs:
+        if len(left) != len(right):
+            raise ValueError("Mismatched sample counts.")
+        for start in range(0, len(left), RATE):
+            a = left[start : start + RATE].astype(float)
+            b = right[start : start + RATE].astype(float)
+            aa += float(np.sum(a * a))
+            ab += float(np.sum(a * b))
+            bb += float(np.sum(b * b))
+    if not aa or not bb:
+        return None
+    return round(ab / math.sqrt(aa * bb), 6)
+
+
+def verify(root):
+    """Read a trusted version directory. No output media, paths, IDs or words in results."""
+    root = root.resolve()
+    destination = root / "extended"
+    info = json.loads((destination / "timing.json").read_text("utf8"))
+    report = json.loads((root / "review.json").read_text("utf8"))
+    captions = (destination / "extended.vtt").read_text("utf8")
+    fps = info["fps"]
+    if info["version"] != root.name or fps != 24:
+        raise ValueError("Unexpected export version or frame rate.")
+    missed = {c["id"]: c for c in report["cues"] if c["start"] is None}
+    frame_samples = RATE // fps
+    base = _decode(root / "described.mp4")
+    output = _decode(destination / "extended.mp4")
+    if abs(len(output) - info["total_frames"] * frame_samples) > frame_samples:
+        raise ValueError("Unexpected extended audio length.")
+    # Empty source tails of at most a frame are padded for the 24 Hz timeline.
+    needed = info["source_frames"] * frame_samples
+    if len(base) < needed:
+        if needed - len(base) > frame_samples:
+            raise ValueError("Incomplete source audio.")
+        base = np.pad(base, (0, needed - len(base)))
+    cursor = offset = 0
+    retained = []
+    similarities = []
+    caption_matches = 0
+    for h in info["holds"]:
+        row = missed.pop(h["id"])
+        if type(row["id"]) is not int or row["id"] < 1:
+            raise ValueError("Invalid cue.")
+        cut = h["source_frame"] * frame_samples
+        added = h["added_frames"] * frame_samples
+        start = round(h["start"] * RATE)
+        end = round(h["end"] * RATE)
+        if not (cursor <= cut <= needed and cut + offset <= start < end <= cut + offset + added):
+            raise ValueError("Narration falls outside its hold.")
+        retained.append((base[cursor:cut], output[cursor + offset : cut + offset]))
+        voice = _decode(root / f"pause-{row['id']}.wav")
+        if abs(len(voice) - (end - start)) > 1:
+            raise ValueError("Saved line has a different length.")
+        count = min(len(voice), end - start)
+        similarities.append(_similarity([(voice[:count], output[start : start + count])]))
+        expected = f"{stamp(h['start'])} --> {stamp(h['end'])}\n[Audio description] " + escape(
+            " ".join(row["text"].split())
+        )
+        caption_matches += int(expected + "\n" in captions)
+        cursor = cut
+        offset += added
+    if missed or needed + offset != info["total_frames"] * frame_samples:
+        raise ValueError("Missing holds or inconsistent timeline.")
+    retained.append((base[cursor:needed], output[cursor + offset : needed + offset]))
+    return {
+        "selected": len(report["cues"]),
+        "standard_narrated": sum(c["start"] is not None for c in report["cues"]),
+        "insertions": len(similarities),
+        "matching_inserted_captions": caption_matches,
+        "source_seconds": report["duration"],
+        "extended_seconds": round(info["total_frames"] / fps, 3),
+        "retained_audio_similarity": _similarity(retained),
+        "inserted_audio_similarities": similarities,
+    }
+
+
+def find_version(prefix):
+    if not re.fullmatch("[a-f0-9]{8,32}", prefix):
+        raise ValueError("Use the 8 to 32 character hexadecimal export version.")
+    jobs = Path(os.environ.get("LABCUE_DATA_DIR", ROOT / "data"))
+    matches = [p for p in jobs.glob("*/" + prefix + "*") if (p / "extended" / "timing.json").is_file()]
+    if len(matches) != 1:
+        raise ValueError("Use a unique version or specify the export directory with --folder.")
+    return matches[0]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--version", help="Version shown in Export Centre")
+    target.add_argument("--folder", type=Path, help="Trusted LabCue export directory containing review.json")
+    args = parser.parse_args()
+    try:
+        print(json.dumps(verify(args.folder or find_version(args.version)), indent=2))
+    except (ValueError, KeyError, OSError, TypeError):
+        parser.exit(1, "Cannot verify this copy. Check the version, files and FFmpeg installation.\n")
