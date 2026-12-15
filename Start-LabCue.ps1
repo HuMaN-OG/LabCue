@@ -45,16 +45,21 @@ if ($LASTEXITCODE) {
     throw 'Docker Desktop is not running. Start Docker Desktop and try again.'
 }
 
-# Check port availability before launching container (ignore existing labcue-app which will be replaced).
-& $dockerExe rm -f labcue-app 2>$null | Out-Null
+# Check port availability before removing any container or building the image.
+$existingOnPort = & $dockerExe ps --filter 'name=^/labcue-app$' --filter "publish=$Port" --format '{{.Names}}' 2>$null
 $inUse = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-if ($inUse) {
+if ($inUse -and -not $existingOnPort) {
     throw "Port $Port is already in use. Stop the other process or pass -Port 8001."
 }
 
 Write-Host 'Building labcue-local Docker image...'
 & $dockerExe build -t labcue-local .
 if ($LASTEXITCODE) { throw 'Docker image build failed.' }
+
+$existingContainer = & $dockerExe ps -a --filter 'name=^/labcue-app$' --format '{{.Names}}' 2>$null
+if ($existingContainer) {
+    & $dockerExe rm -f labcue-app | Out-Null
+}
 
 $runArgs = @('run', '-d', '--rm', '--name', 'labcue-app', '-v', 'labcue-data:/app/data', '-p', "127.0.0.1:${Port}:8000")
 if (Test-Path .env) {
@@ -64,6 +69,22 @@ $runArgs += 'labcue-local'
 
 & $dockerExe @runArgs | Out-Null
 if ($LASTEXITCODE) { throw 'Failed to start labcue-app container.' }
+
+$ready = $false
+for ($i = 0; $i -lt 40; $i++) {
+    try {
+        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/health" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+        if ($resp.StatusCode -eq 200) {
+            $ready = $true
+            break
+        }
+    } catch {
+        Start-Sleep -Milliseconds 500
+    }
+}
+if (-not $ready) {
+    Write-Warning "Container started, but /api/health did not respond within 20s. Check logs with: `"$dockerExe`" logs labcue-app"
+}
 
 Write-Host "LabCue is running at http://127.0.0.1:$Port"
 Write-Host "Stop with: `"$dockerExe`" stop labcue-app"

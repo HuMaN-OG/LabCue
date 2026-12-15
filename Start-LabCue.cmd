@@ -18,9 +18,9 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-"%DOCKER_EXE%" rm -f labcue-app >nul 2>&1
 "%DOCKER_EXE%" build -t labcue-local .
 if errorlevel 1 goto failed
+"%DOCKER_EXE%" rm -f labcue-app >nul 2>&1
 echo Open http://127.0.0.1:8000 in your browser when the server is ready.
 echo Press Ctrl+C in this window to stop the app.
 if exist ".env" (
