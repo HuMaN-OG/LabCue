@@ -1,11 +1,13 @@
 param(
-    [int]$Port = 8000,
+    [ValidateRange(1, 65535)][int]$Port = 8000,
     [switch]$Native
 )
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+Set-Location -LiteralPath $PSScriptRoot
+. (Join-Path $PSScriptRoot "tools/launcher.ps1")
 
 if ($Native) {
+    Assert-LabCuePort -Port $Port
     if (!(Test-Path .venv\Scripts\python.exe)) {
         if (Get-Command py -ErrorAction SilentlyContinue) {
             py -3.12 -m venv .venv
@@ -23,7 +25,7 @@ if ($Native) {
     }
     Write-Host "Native LabCue: http://127.0.0.1:$Port (Ctrl+C to stop)"
     & .venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port $Port
-    exit 0
+    exit $LASTEXITCODE
 }
 
 # Resolve docker.exe explicitly so a zero-byte C:\Windows\System32\docker file never shadows it.
@@ -45,20 +47,24 @@ if ($LASTEXITCODE) {
     throw 'Docker Desktop is not running. Start Docker Desktop and try again.'
 }
 
-# Check port availability before removing any container or building the image.
-$existingOnPort = & $dockerExe ps --filter 'name=^/labcue-app$' --filter "publish=$Port" --format '{{.Names}}' 2>$null
-$inUse = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-if ($inUse -and -not $existingOnPort) {
-    throw "Port $Port is already in use. Stop the other process or pass -Port 8001."
-}
+$existing = Get-LabCueContainer $dockerExe
+Assert-LabCuePort $dockerExe $Port $existing
 
 Write-Host 'Building labcue-local Docker image...'
 & $dockerExe build -t labcue-local .
 if ($LASTEXITCODE) { throw 'Docker image build failed.' }
 
-$existingContainer = & $dockerExe ps -a --filter 'name=^/labcue-app$' --format '{{.Names}}' 2>$null
-if ($existingContainer) {
-    & $dockerExe rm -f labcue-app | Out-Null
+# A port or container can change during a long image build. Act on the
+# verified ID only. Never delete the data volume or force-remove by name.
+if ((Get-LabCueContainer $dockerExe) -ne $existing) { throw 'Container changed during build. Retry.' }
+Assert-LabCuePort $dockerExe $Port $existing
+if ($existing) {
+    & $dockerExe stop $existing | Out-Null
+    if ($LASTEXITCODE) { throw 'Could not stop the previous LabCue container.' }
+    if ((Get-LabCueContainer $dockerExe) -eq $existing) {
+        & $dockerExe rm $existing | Out-Null
+        if ($LASTEXITCODE) { throw 'Could not remove the stopped container.' }
+    }
 }
 
 $runArgs = @('run', '-d', '--rm', '--name', 'labcue-app', '-v', 'labcue-data:/app/data', '-p', "127.0.0.1:${Port}:8000")
@@ -70,21 +76,7 @@ $runArgs += 'labcue-local'
 & $dockerExe @runArgs | Out-Null
 if ($LASTEXITCODE) { throw 'Failed to start labcue-app container.' }
 
-$ready = $false
-for ($i = 0; $i -lt 40; $i++) {
-    try {
-        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/health" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
-        if ($resp.StatusCode -eq 200) {
-            $ready = $true
-            break
-        }
-    } catch {
-        Start-Sleep -Milliseconds 500
-    }
-}
-if (-not $ready) {
-    Write-Warning "Container started, but /api/health did not respond within 20s. Check logs with: `"$dockerExe`" logs labcue-app"
-}
+Wait-LabCueReady -Port $Port
 
 Write-Host "LabCue is running at http://127.0.0.1:$Port"
 Write-Host "Stop with: `"$dockerExe`" stop labcue-app"
