@@ -1,11 +1,19 @@
 """Evidence-grounded local analysis. All algorithms here are heuristics except OCR/ASR."""
+
+import hashlib
 import os
 import re
 import subprocess
 from pathlib import Path
+
 import cv2
 import numpy as np
+
 import media
+
+
+class OCRError(Exception):
+    pass
 
 
 def local_ocr(path):
@@ -20,34 +28,62 @@ def local_ocr(path):
         import io
 
         lines = {}
-        for row in csv.DictReader(io.StringIO(result.stdout.decode("utf8", "replace")), delimiter="\t"):
+        for row in csv.DictReader(
+            io.StringIO(result.stdout.decode("utf8", "replace")), delimiter="\t"
+        ):
             text = (row.get("text") or "").strip()
             if text and float(row["conf"]) >= 65:
-                key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
+                key = tuple(
+                    row[k] for k in ("page_num", "block_num", "par_num", "line_num")
+                )
                 lines.setdefault(key, []).append(text)
         return [" ".join(words) for words in lines.values()]
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-        return []
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+    ) as exc:
+        raise OCRError(
+            "Local OCR unavailable. Check Tesseract and its English data."
+        ) from exc
 
 
 def transcribe(wav, busy, duration):
     """Offline model path only; never auto-download weights. FFmpeg PocketSphinx fallback."""
-    model = os.getenv("LABCUE_WHISPER_MODEL", "")
-    if model:
-        from faster_whisper import WhisperModel
-
-        if not Path(model).is_dir():
-            raise media.MediaError("Local Whisper model directory not found.")
-        segments, _ = WhisperModel(model, device="cpu", compute_type="int8", local_files_only=True).transcribe(
-            str(wav), vad_filter=True
-        )
-        return [
-            {"start": s.start, "end": min(duration, s.end), "text": s.text.strip()}
-            for s in segments
-            if s.text.strip() and s.end > s.start
-        ], "faster-whisper-local"
     if not busy:
         return [], "no-audible-audio"
+    model = os.getenv("LABCUE_WHISPER_MODEL", "")
+    if model:
+        if not Path(model).is_dir():
+            raise media.MediaError("Local Whisper model directory not found.")
+        try:
+            from faster_whisper import WhisperModel
+
+            segments, _ = WhisperModel(
+                model, device="cpu", compute_type="int8", local_files_only=True
+            ).transcribe(str(wav), vad_filter=True)
+            return [
+                {"start": s.start, "end": min(duration, s.end), "text": s.text.strip()}
+                for s in segments
+                if s.text.strip() and min(duration, s.end) > s.start >= 0
+            ], "faster-whisper-local"
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            raise media.MediaError(
+                "Unable to run the selected local Whisper model. Check faster-whisper and the model directory."
+            ) from exc
+    # FFmpeg normally uses its system data. An explicit model directory also
+    # works where distribution data packages are unavailable. No Python
+    # PocketSphinx extension is needed or loaded.
+    cwd = None
+    asr = "asr"
+    model_path = os.getenv("LABCUE_POCKETSPHINX_MODEL", "").strip()
+    if model_path:
+        cwd = Path(model_path).resolve()
+        if not all((cwd / item).is_file() for item in ("en-us/mdef", "cmudict-en-us.dict", "en-us.lm.bin")):
+            return [], "unavailable: incomplete English PocketSphinx model directory"
+        asr += "=hmm=en-us:dict=cmudict-en-us.dict:lm=en-us.lm.bin"
     try:
         r = media.run(
             [
@@ -55,27 +91,34 @@ def transcribe(wav, busy, duration):
                 "-hide_banner",
                 "-nostdin",
                 "-i",
-                wav,
+                wav.resolve(),
                 "-af",
-                "apad=pad_dur=0.8,asr,ametadata=mode=print:key=lavfi.asr.text",
+                f"apad=pad_dur=0.8,{asr},ametadata=mode=print:key=lavfi.asr.text",
                 "-f",
                 "null",
                 "-",
             ],
             timeout=300,
+            cwd=cwd,
         )
     except media.MediaError:
-        return [], "unavailable: install offline ASR or enter transcript manually"
+        return (
+            [],
+            "unavailable: install FFmpeg with ASR and a PocketSphinx English model",
+        )
     phrases = []
     for match in re.finditer(
-        r"pts_time:([\d.]+)[^\n]*\n[^\n]*lavfi\.asr\.text=([^\n]+)", r.stderr.decode(errors="replace")
+        r"pts_time:([\d.]+)[^\n]*\n[^\n]*lavfi\.asr\.text=([^\n]+)",
+        r.stderr.decode(errors="replace"),
     ):
         end = float(match[1])
         text = match[2].strip()
         candidates = [
             s
             for s in busy
-            if s["end"] <= end + 0.15 and s["end"] >= end - 3 and (not phrases or s["end"] > phrases[-1]["end"])
+            if s["end"] <= end + 0.15
+            and s["end"] >= end - 3
+            and (not phrases or s["end"] > phrases[-1]["end"])
         ]
         if candidates and text:
             span = candidates[-1]
@@ -89,10 +132,25 @@ def detect(root, duration, limit=30, should_cancel=None):
     if not cap.isOpened():
         raise media.MediaError("Cannot decode frames.")
 
+    # Normalized video is constant frame rate. Decode once in order, caching
+    # the look-ahead frame instead of repeatedly seeking to earlier keyframes.
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    position = -1
+    current = None
+
     def frame(t):
-        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
-        ok, img = cap.read()
-        return img if ok else None
+        nonlocal position, current
+        target = round(t * fps)
+        if position == target:
+            return current
+        while position < target:
+            if not cap.grab():
+                return None
+            position += 1
+        ok, current = cap.retrieve()
+        if not ok:
+            raise media.MediaError("Missing video sample during analysis.")
+        return current
 
     def small(img):
         return cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (320, 180))
@@ -111,8 +169,10 @@ def detect(root, duration, limit=30, should_cancel=None):
         return float(mask.mean()), float(ssim), mask
 
     events = []
-    baseline = frame(0)
     try:
+        if not 0 < fps <= 240:
+            raise media.MediaError("Invalid normalized frame rate.")
+        baseline = frame(0)
         if baseline is None:
             raise media.MediaError("No readable first frame.")
         base = small(baseline)
@@ -197,12 +257,39 @@ def _build_evidence_summary(event, new_lines, nearby, category, transcript_avail
 
 def annotate_single(event, phrases, root, ocr=local_ocr, transcript_available=True):
     """Compute OCR diff, lexical redundancy classification, and evidence summary for one event."""
-    before = ocr(root / event["before"])
-    after = ocr(root / event["after"])
+    event.pop("ocr_error", None)
+    try:
+        before = ocr(root / event["before"])
+        after = ocr(root / event["after"])
+    except OCRError as exc:
+        before, after = [], []
+        event["ocr_error"] = str(exc)
     existing = {s.casefold() for s in before}
     new = [s for s in after if s.casefold() not in existing][:8]
+    visible = "; ".join(new[:2])[:160]
+    text = ("New visible text: " + visible + ".") if visible else ""
+    change_type = _classify_change_type(event, new)
+    event.update(
+        text=text,
+        ocr_before=before,
+        ocr_after=after,
+        new_text=new,
+        change_type=change_type,
+        evidence_quality=event.get("ocr_error") or ("OCR text available, verify" if new else "Visual change only. Add a description."),
+        provider="local evidence template",
+        review_status=event.get("review_status", "pending"),
+        reason="Persistent regional frame change; lexical speech comparison is heuristic.",
+    )
+    refresh_speech(event, phrases, transcript_available)
+    return event
+
+
+def refresh_speech(event, phrases, transcript_available):
+    """Recompute comparisons after review without rerunning OCR or changing the authored line."""
+    new = event.get("new_text", [])
     nearby = " ".join(p["text"] for p in phrases if p["end"] >= event["at"] - 4 and p["start"] <= event["at"] + 4)
-    words = lambda s: set(re.findall(r"\b[\w-]{3,}\b", s.casefold()))
+    def words(s):
+        return set(re.findall(r"\b[\w-]{3,}\b", s.casefold()))
     keys = words(" ".join(new))
     match = len(keys & words(nearby)) / len(keys) if keys else 0
     category = (
@@ -214,33 +301,27 @@ def annotate_single(event, phrases, root, ocr=local_ocr, transcript_available=Tr
         if match >= 0.3
         else "unexplained"
     )
-    visible = "; ".join(new[:2])[:160]
-    text = ("New visible text: " + visible + ".") if visible else "The screen changes; compare the evidence frames."
-    change_type = _classify_change_type(event, new)
-    evidence_summary = _build_evidence_summary(event, new, nearby, category, transcript_available)
-    event.update(
-        text=text,
-        ocr_before=before,
-        ocr_after=after,
-        new_text=new,
-        nearby_transcript=nearby,
-        classification=category,
-        change_type=change_type,
-        evidence_summary=evidence_summary,
-        match=round(match, 3),
-        evidence_quality="OCR text available; verify" if new else "visual only; human description needed",
-        provider="local evidence template",
-        review_status=event.get("review_status", "pending"),
-        reason="Persistent regional frame change; lexical speech comparison is heuristic.",
-    )
-    return event
+    event["nearby_transcript"] = nearby
+    if "new_text" in event:
+        summary = _build_evidence_summary(event, new, nearby, category, transcript_available)
+        if event.get("ocr_error"):
+            summary.insert(0, event["ocr_error"])
+        event.update(classification=category, match=round(match, 3), evidence_summary=summary)
 
 
 def annotate(events, phrases, root, ocr=local_ocr, transcript_available=True, should_cancel=None):
+    cache = {}
+
+    def read_once(path):
+        digest = hashlib.sha256(path.read_bytes()).digest()
+        if digest not in cache:
+            cache[digest] = ocr(path)
+        return cache[digest]
+
     for e in events:
         if should_cancel and should_cancel():
             raise media.MediaError("Processing cancelled by user.")
-        annotate_single(e, phrases, root, ocr=ocr, transcript_available=transcript_available)
+        annotate_single(e, phrases, root, ocr=read_once, transcript_available=transcript_available)
     return events
 
 
@@ -250,7 +331,8 @@ def coverage(cues, placed=()):
     explained = {c["id"] for c in meaningful if c.get("classification") == "already explained"}
     written = explained | {c["id"] for c in meaningful if c.get("review_status") == "approved" and c.get("text")}
     spoken = explained | {c["id"] for c in placed if c["start"] is not None}
-    score = lambda ids: round(100 * sum(c.get("importance", 1) for c in meaningful if c["id"] in ids) / total, 1) if total else None
+    def score(ids):
+        return round(100 * sum(c.get("importance", 1) for c in meaningful if c["id"] in ids) / total, 1) if total else None
     return {
         "meaningful": len(meaningful),
         "weighted_denominator": total,

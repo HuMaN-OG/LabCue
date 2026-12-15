@@ -2,31 +2,26 @@
 import hashlib
 import json
 import os
-from urllib.parse import urlparse
 import httpx
-from azure_services import ServiceError
+from azure_services import ServiceError, resource_endpoint
 from cloud_guard import Guard
 
 
 class Vision:
-    def __init__(self, root, transport=None):
-        self.guard = Guard(root)
+    @staticmethod
+    def settings():
+        key = os.getenv("AZURE_VISION_KEY", "").strip()
+        if not key:
+            raise ServiceError("Set a valid Azure Vision F0 resource key.")
+        endpoint = resource_endpoint(
+            os.getenv("AZURE_VISION_ENDPOINT", ""), "cognitiveservices.azure.com"
+        )
+        return key, endpoint + "/computervision/imageanalysis:analyze"
+
+    def __init__(self, root, transport=None, *, use_cache=True):
+        self.key, self.url = self.settings()
+        self.guard = Guard(root, use_cache=use_cache)
         self.transport = transport
-        self.key = os.getenv("AZURE_VISION_KEY", "").strip()
-        p = urlparse(os.getenv("AZURE_VISION_ENDPOINT", "").strip())
-        if (
-            not self.key
-            or p.scheme != "https"
-            or not (p.hostname or "").endswith(".cognitiveservices.azure.com")
-            or p.path not in ("", "/")
-            or p.username
-            or p.password
-            or p.query
-            or p.fragment
-            or p.port
-        ):
-            raise ServiceError("Set a valid Azure Vision F0 resource endpoint and key.")
-        self.url = f"https://{p.hostname}/computervision/imageanalysis:analyze"
 
     def read(self, path):
         payload = path.read_bytes()
@@ -59,5 +54,5 @@ class Vision:
                 for line in block["lines"]
                 if isinstance(line.get("text"), str)
             ]
-        except (KeyError, TypeError, ValueError) as e:
+        except (KeyError, TypeError, ValueError, AttributeError) as e:
             raise ServiceError("Azure Vision response invalid.") from e

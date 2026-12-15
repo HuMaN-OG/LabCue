@@ -170,7 +170,7 @@ export const ExportsView: React.FC<ExportsViewProps> = ({
                 <div className="p-2.5 rounded border" style={{ background: "var(--bg-canvas)", borderColor: "var(--border-subtle)" }}>
                   <div style={{ color: "var(--text-muted)" }}>Speech Overlap</div>
                   <div className="font-mono-tech text-base font-bold mt-0.5" style={{ color: "var(--accent-primary)" }}>
-                    {project.scheduler?.detected_speech_overlap_seconds ?? 0}s
+                    {project.scheduler ? project.scheduler.detected_speech_overlap_seconds + "s" : "Unavailable"}
                   </div>
                 </div>
               </div>

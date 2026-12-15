@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased · Review integrity
+
+- Correct timed transcript text, protect pending edits and reject stale saves or renders in the studio.
+- Retain authored decisions and frame evidence through reanalysis. Clean up project job history on deletion.
+- Use sequential frame decoding and reuse OCR on identical frames within an analysis run.
+- Check real downloads and narrow layouts. Distinguish offline voice output, cached results and live Azure probes.
+- See the [test record and handoff](docs/HANDOFF.md).
+
 ## 0.3.0 — Studio Redesign, Async Jobs, Multi-Track Timeline & Evaluation Expansion
 - **UI/UX Redesign**: Built React 19 + TypeScript + Vite + Tailwind CSS Studio (`frontend/`) bundled completely offline with local `Manrope` and `JetBrains Mono` fonts and Lucide SVG icons; includes Landing Page, Project Library, Drag-and-Drop Import, Studio Editor with Dark/Light/High-Contrast/Reduced-Motion themes, Export Centre, Azure AI Services Dashboard, Evaluation Insights, and Settings.
 - **Synchronized Timeline**: Added real 480-bin RMS audio waveform (`waveform.json`), video strip frames (`strip-*.jpg`), speech intervals, clickable scrubbing, drag-and-drop and keyboard cue timestamp adjustment.

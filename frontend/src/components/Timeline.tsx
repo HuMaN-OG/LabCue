@@ -308,7 +308,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                     style={{
                       left: `${leftPct}%`,
                       background: color,
-                      color: status === "rejected" ? "#FFFFFF" : "#082016",
+                      color: "var(--accent-primary-ink)",
                       boxShadow: isSelected ? "0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--focus-ring)" : "none",
                       zIndex: isSelected ? 20 : 10,
                     }}

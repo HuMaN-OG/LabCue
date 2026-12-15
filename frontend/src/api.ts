@@ -53,29 +53,31 @@ export const api = {
   waveform: (job: string) => apiJson<WaveformResponse>(`/api/projects/${job}/waveform`),
   saveReview: (
     job: string,
-    cues: Array<{ id: number; text: string; review_status: ReviewStatus; at?: number }>
+    cues: Array<{ id: number; text: string; review_status: ReviewStatus; at?: number }>,
+    revision: number,
+    transcript: string[]
   ) =>
     apiJson<ProjectData>(`/api/projects/${job}/review`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cues }),
+      body: JSON.stringify({ cues, revision, transcript }),
     }),
-  createCue: (job: string, at: number, text: string) =>
-    apiJson<ProjectData>(`/api/projects/${job}/cues`, {
+  createCue: (job: string, at: number, text: string, revision: number) =>
+    apiJson<ProjectData>(`/api/projects/${job}/cues?revision=${revision}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ at, text }),
     }),
-  deleteCue: (job: string, cueId: number) =>
-    apiJson<ProjectData>(`/api/projects/${job}/cues/${cueId}`, { method: "DELETE" }),
-  regenerateCue: (job: string, cueId: number, provider: "local" | "foundry", forceOverwrite: boolean) =>
+  deleteCue: (job: string, cueId: number, revision: number) =>
+    apiJson<ProjectData>(`/api/projects/${job}/cues/${cueId}?revision=${revision}`, { method: "DELETE" }),
+  regenerateCue: (job: string, cueId: number, provider: "local" | "foundry", forceOverwrite: boolean, revision: number) =>
     apiJson<{
       applied: boolean;
       human_protected: boolean;
       proposed_text: string;
       provider: string;
       project: ProjectData;
-    }>(`/api/projects/${job}/cues/${cueId}/regenerate`, {
+    }>(`/api/projects/${job}/cues/${cueId}/regenerate?revision=${revision}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ provider, force_overwrite: forceOverwrite }),
@@ -96,12 +98,13 @@ export const api = {
     job: string,
     cues: Array<{ id: number; text: string }>,
     voice: string,
-    rate: number
+    rate: number,
+    revision: number
   ) =>
     apiJson<{ job_id: string; project_id: string; status: string }>(`/api/${job}/render-async`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cues, voice, rate }),
+      body: JSON.stringify({ cues, voice, rate, revision }),
     }),
   jobStatus: (jobId: string) => apiJson<JobProgress>(`/api/jobs/${jobId}`),
   cancelJob: (jobId: string) => apiJson<JobProgress>(`/api/jobs/${jobId}/cancel`, { method: "POST" }),

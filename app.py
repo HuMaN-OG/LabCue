@@ -4,13 +4,14 @@ import os
 import re
 import shutil
 import threading
+import tempfile
+from copy import deepcopy
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import urlparse
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,7 +22,7 @@ import engine
 import exports
 import media
 import storage
-from azure_services import SUPPORTED_VOICES, Azure, ServiceError, missing
+from azure_services import SUPPORTED_VOICES, Azure, ServiceError, availability, missing
 from cloud_guard import Guard, permitted
 from timeline import captions, optimized_schedule, overlap_seconds, schedule
 
@@ -40,7 +41,8 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1
 @app.middleware("http")
 async def local_requests(req, call_next):
     origin = req.headers.get("origin")
-    if req.method in {"POST", "PUT", "PATCH", "DELETE"} and origin and urlparse(origin).netloc != req.headers.get("host"):
+    expected = f"{req.url.scheme}://{req.headers.get('host')}"
+    if req.method in {"POST", "PUT", "PATCH", "DELETE"} and origin and origin != expected:
         return JSONResponse({"detail": "Open LabCue directly to submit work."}, 403)
     if req.method in {"POST", "PUT", "PATCH", "DELETE"} and req.headers.get("sec-fetch-site") == "cross-site":
         return JSONResponse({"detail": "Cross-site request blocked."}, 403)
@@ -87,6 +89,7 @@ def record(folder):
 def public(folder, data):
     return {k: v for k, v in data.items() if k != "busy"} | {
         "job": folder.name,
+        "revision": data.get("revision", 0),
         "busy": data.get("busy", []),
     }
 
@@ -136,6 +139,14 @@ def _is_cancelled(job_id):
         return False
     with JOB_LOCK:
         return bool(JOB_STATES.get(job_id, {}).get("cancel_requested"))
+
+
+def _report_ocr(provenance, cues):
+    failures = sum(bool(cue.get("ocr_error")) for cue in cues)
+    if failures:
+        provenance["ocr"] = "unavailable" if failures == len(cues) else provenance["ocr"] + " (partial)"
+        notices = [provenance.get("fallback_notice"), f"OCR failed for {failures} cue(s). Review the frames manually."]
+        provenance["fallback_notice"] = " ".join(filter(None, notices))
 
 
 def analyze(source, folder, title, live, mode=None, stt="local", tts="local", ocr="local", job_id=None):
@@ -209,6 +220,7 @@ def analyze(source, folder, title, live, mode=None, stt="local", tts="local", oc
             transcript_available=not busy or bool(phrases),
             should_cancel=lambda: _is_cancelled(job_id),
         )
+        _report_ocr(provenance, cues)
     elif live:
         progress("speech_analysis", 4, "Transcribing speech with Azure Speech")
         azure = Azure()
@@ -243,10 +255,38 @@ class Edit(BaseModel):
     text: str = Field(min_length=1, max_length=240)
 
 
+def _check_revision(data, revision):
+    if revision is not None and revision != data.get("revision", 0):
+        raise HTTPException(409, "This project changed elsewhere. Copy your edits and reopen it before saving.")
+
+
+def _project_write(job: str, revision: int | None = None):
+    if not slots.acquire(blocking=False):
+        raise HTTPException(409, "Processing busy. Try again after the active job finishes.")
+    try:
+        _check_revision(record(find_job(job)), revision)
+        yield
+    finally:
+        slots.release()
+
+
 class Selection(BaseModel):
+    revision: int | None = Field(default=None, ge=0)
     cues: list[Edit] = Field(max_length=60)
     voice: str = Field(default="en-US-JennyNeural", max_length=64)
     rate: float = Field(default=1.0, ge=0.75, le=1.5)
+
+
+def _validate_selection(folder, selection):
+    # Older API clients can still submit a standalone selection.
+    if selection.revision is None:
+        return
+    data = record(folder)
+    _check_revision(data, selection.revision)
+    approved = {c["id"]: c["text"] for c in data["cues"] if c.get("review_status") == "approved"}
+    chosen = {c.id: c.text for c in selection.cues}
+    if len(chosen) != len(selection.cues) or approved != chosen:
+        raise HTTPException(409, "Save the approved cue selection before rendering.")
 
 
 def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None):
@@ -278,14 +318,10 @@ def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None):
                 continue
             path = output / f"cue-{idx}.wav"
             if use_azure and synth_client:
-                try:
-                    synth_client.synthesize(chosen[idx], path, voice=voice, rate=rate)
-                except TypeError:
-                    # Compatibility if a mock Azure in tests uses older 2-arg signature
-                    synth_client.synthesize(chosen[idx], path)
+                synth_client.synthesize(chosen[idx], path, voice=voice, rate=rate)
             else:
                 media.local_voice(chosen[idx], path, rate=rate)
-            measured.append({**original, "text": chosen[idx], "length": media.voice_length(path)})
+            measured.append({**original, "review_status": "approved", "text": chosen[idx], "length": media.voice_length(path)})
 
         if job_id:
             _set_job_state(job_id, status="running", stage="scheduling", step=2, total_steps=4, message="Scheduling narration inside protected pauses")
@@ -311,12 +347,12 @@ def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None):
         if job_id:
             _set_job_state(job_id, status="running", stage="exporting", step=4, total_steps=4, message="Writing captions, transcript, CSV, JSON, and report")
         exports.write(output, data, placed)
-        data["latest_export"] = {"version": output.name, "cues": placed, "voice": voice, "rate": rate}
+        data["latest_export"] = {"version": output.name, "cues": placed, "voice": voice if use_azure else "local-tts", "rate": rate}
         data["coverage"] = engine.coverage(data["cues"], placed)
-        storage.save(folder, data)
         for part in output.glob("cue-*.wav"):
             part.unlink()
-        return {"version": output.name, "cues": placed}
+        storage.save(folder, data)
+        return {"version": output.name, "cues": placed, "revision": data["revision"]}
     except BaseException:
         shutil.rmtree(output, ignore_errors=True)
         raise
@@ -374,15 +410,8 @@ def health():
 @app.get("/api/status")
 def status():
     return {
-        "configured": not missing() and permitted("foundry") and permitted("stt"),
+        **availability(),
         "missing": missing(),
-        "speech_available": not any(not os.getenv(k) for k in ("AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION"))
-        and permitted("stt"),
-        "vision_available": bool(os.getenv("AZURE_VISION_KEY") and os.getenv("AZURE_VISION_ENDPOINT") and permitted("ocr")),
-        "foundry_available": not any(
-            not os.getenv(k) for k in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_DEPLOYMENT", "AZURE_OPENAI_API_KEY")
-        )
-        and permitted("foundry"),
         "offline": True,
         "live_verified": False,
         "voices": SUPPORTED_VOICES,
@@ -405,11 +434,16 @@ def azure_overview():
     )
     foundry_ok = os.getenv("LABCUE_FOUNDRY_APPROVED") == "yes"
 
+    available = availability()
+
     def service_state(name, keys_ok, opt_in_ok, check_key):
         if not keys_ok:
             return {"status": "not_configured", "message": "Credentials not set in server environment.", "checked_at": None}
         if not consent or not opt_in_ok:
             return {"status": "disabled", "message": "Credentials present, but consent / tier confirmation is disabled.", "checked_at": None}
+        provider = "speech" if name.startswith("speech") else name
+        if not available[provider + "_available"]:
+            return {"status": "unavailable", "message": "Check the server resource endpoint or region.", "checked_at": None}
         chk = checks.get(check_key)
         if chk:
             return chk
@@ -428,7 +462,7 @@ def azure_overview():
         "month": summary["month"],
         "voices": SUPPORTED_VOICES,
         "services": {
-            "speech_stt": service_state("speech_stt", speech_keys, speech_f0, "speech"),
+            "speech_stt": service_state("speech_stt", speech_keys, speech_f0, "recognition"),
             "speech_tts": service_state("speech_tts", speech_keys, speech_f0, "speech"),
             "vision": service_state("vision", vision_keys, vision_f0, "vision"),
             "foundry": service_state("foundry", foundry_keys, foundry_ok, "foundry"),
@@ -442,12 +476,12 @@ class AzureTestRequest(BaseModel):
 
 @app.post("/api/azure/test")
 def azure_test(req: AzureTestRequest):
-    guard = Guard(JOBS)
+    guard = Guard(JOBS, use_cache=False)
     svc = req.service
     try:
         if svc == "speech":
             info = Azure(providers=("speech",), guard=guard).verify_speech()
-            msg = f"Verified Speech region {info['region']} ({info['voice_count']} voices listed)."
+            msg = f"Voice list reached in {info['region']} ({info['voice_count']} voices). Synthesis and recognition remain untested."
             guard.record_check("speech", "connected", msg, info)
             return {"service": svc, "status": "connected", "message": msg, "details": info}
         if svc == "vision":
@@ -455,14 +489,14 @@ def azure_test(req: AzureTestRequest):
 
             if not permitted("ocr"):
                 raise ServiceError("Cloud disabled: confirm consent and Vision F0 tier first.")
-            v = Vision(JOBS)
+            v = Vision(JOBS, use_cache=False)
             lines = v.read(ROOT / "demo/after-2.jpg")
             info = {"ocr_lines": len(lines)}
             msg = f"Verified Azure Vision Read on sample frame ({len(lines)} lines)."
             guard.record_check("vision", "connected", msg, info)
             return {"service": svc, "status": "connected", "message": msg, "details": info}
         info = Azure(providers=("foundry",), guard=guard).verify_foundry()
-        msg = f"Verified Foundry deployment {info['deployment']}."
+        msg = f"Text chat reached {info['deployment']}. Image input remains untested."
         guard.record_check("foundry", "connected", msg, info)
         return {"service": svc, "status": "connected", "message": msg, "details": info}
     except ServiceError as exc:
@@ -573,6 +607,8 @@ async def start_async_analyze(req: Request):
         raise HTTPException(422, "Invalid processing mode.")
     if stt not in ("local", "azure") or tts not in ("local", "azure") or ocr not in ("local", "azure"):
         raise HTTPException(422, "Invalid provider.")
+    if mode in ("offline", "manual") and "azure" in (stt, tts, ocr):
+        raise HTTPException(422, "Choose hybrid mode for Azure providers.")
     live = mode == "azure"
     if live and (missing() or not permitted("foundry") or not permitted("stt")):
         raise ServiceError("Configure the Azure settings in .env to analyze your own video.")
@@ -668,7 +704,9 @@ def export(job: str, selection: Selection):
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "A media processing job is busy. Try again shortly.")
     try:
-        return render(find_job(job), selection.cues, voice=selection.voice, rate=selection.rate)
+        folder = find_job(job)
+        _validate_selection(folder, selection)
+        return render(folder, selection.cues, voice=selection.voice, rate=selection.rate)
     finally:
         slots.release()
 
@@ -678,9 +716,6 @@ def export_async(job: str, selection: Selection):
     folder = find_job(job)
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "A media processing job is busy. Try again shortly.")
-    job_id = uuid.uuid4().hex
-    _set_job_state(job_id, status="queued", stage="queued", step=0, total_steps=4, message="Queued for rendering", project_id=folder.name)
-
     def worker():
         try:
             res = render(folder, selection.cues, voice=selection.voice, rate=selection.rate, job_id=job_id)
@@ -697,7 +732,15 @@ def export_async(job: str, selection: Selection):
         finally:
             slots.release()
 
-    threading.Thread(target=worker, daemon=True).start()
+    try:
+        _validate_selection(folder, selection)
+        job_id = uuid.uuid4().hex
+        _set_job_state(job_id, status="queued", stage="queued", step=0, total_steps=4,
+                       message="Queued for rendering", project_id=folder.name)
+        threading.Thread(target=worker, daemon=True).start()
+    except BaseException:
+        slots.release()
+        raise
     return {"job_id": job_id, "project_id": folder.name, "status": "queued"}
 
 
@@ -727,7 +770,7 @@ class RenameRequest(BaseModel):
     title: str = Field(min_length=1, max_length=120)
 
 
-@app.patch("/api/projects/{job}")
+@app.patch("/api/projects/{job}", dependencies=[Depends(_project_write)])
 def rename_project(job: str, body: RenameRequest):
     find_job(job)
     clean = body.title.strip()
@@ -737,7 +780,7 @@ def rename_project(job: str, body: RenameRequest):
     return public(JOBS / job, data)
 
 
-@app.post("/api/projects/{job}/duplicate")
+@app.post("/api/projects/{job}/duplicate", dependencies=[Depends(_project_write)])
 def duplicate_project(job: str):
     src = find_job(job)
     dst = new_job()
@@ -756,6 +799,18 @@ def delete_project(job: str):
         folder = find_job(job)
         shutil.rmtree(folder)
         storage.delete(JOBS, job)
+        # Job results may contain the entire transcript and reviewer text.
+        with JOB_LOCK:
+            for path in (JOBS / "_jobs").glob("*.json"):
+                try:
+                    state = json.loads(path.read_text("utf8"))
+                except (OSError, ValueError):
+                    continue
+                if state.get("project_id") == job:
+                    path.unlink(missing_ok=True)
+            for key in list(JOB_STATES):
+                if JOB_STATES[key].get("project_id") == job:
+                    del JOB_STATES[key]
         Guard(JOBS).clear_cache()
         return {"deleted": job}
     finally:
@@ -770,6 +825,8 @@ class ReviewCue(BaseModel):
 
 
 class Review(BaseModel):
+    revision: int | None = Field(default=None, ge=0)
+    transcript: list[str] | None = Field(default=None, max_length=2000)
     cues: list[ReviewCue] = Field(max_length=60)
 
 
@@ -786,6 +843,20 @@ def save_review(job: str, review: Review):
 def _save_review(job, review):
     folder = find_job(job)
     data = record(folder)
+    _check_revision(data, review.revision)
+    original = deepcopy(data)
+    phrases = data.get("phrases", [])
+    if review.transcript is not None:
+        if len(review.transcript) != len(phrases):
+            raise HTTPException(422, "Keep the original number of transcript segments.")
+        for phrase, text in zip(phrases, review.transcript):
+            if phrase["text"] == text:
+                continue
+            text = " ".join(text.split())
+            if not text or len(text) > 2000:
+                raise HTTPException(422, "Each transcript segment needs 1 to 2000 characters.")
+            if phrase["text"] != text:
+                phrase.update(text=text, edited=True)
     known = {c["id"]: c for c in data["cues"]}
     ids = [c.id for c in review.cues]
     if (
@@ -799,10 +870,20 @@ def _save_review(job, review):
         if target.get("text") != c.text:
             target["human_edited"] = True
         updates = {"text": c.text, "review_status": c.review_status}
-        if c.at is not None and c.at <= data["duration"]:
+        if c.at is not None:
+            if c.at > data["duration"]:
+                raise HTTPException(422, "Cue time exceeds the source duration.")
+            if c.at != target["at"]:
+                target["human_edited"] = True
             updates["at"] = round(float(c.at), 3)
         target.update(updates)
+    if data == original:
+        return public(folder, data)
+    data["cues"].sort(key=lambda cue: (cue["at"], cue["id"]))
+    for cue in data["cues"]:
+        engine.refresh_speech(cue, phrases, not data.get("busy") or bool(phrases))
     data.pop("latest_export", None)
+    data.pop("scheduler", None)
     data["coverage"] = engine.coverage(data["cues"])
     storage.save(folder, data)
     return public(folder, data)
@@ -813,7 +894,7 @@ class CreateCueRequest(BaseModel):
     text: str = Field(default="", max_length=240)
 
 
-@app.post("/api/projects/{job}/cues")
+@app.post("/api/projects/{job}/cues", dependencies=[Depends(_project_write)])
 def create_cue(job: str, body: CreateCueRequest):
     folder = find_job(job)
     data = record(folder)
@@ -839,12 +920,13 @@ def create_cue(job: str, body: CreateCueRequest):
     data["cues"].append(cue)
     data["cues"].sort(key=lambda c: (c["at"], c["id"]))
     data.pop("latest_export", None)
+    data.pop("scheduler", None)
     data["coverage"] = engine.coverage(data["cues"])
     storage.save(folder, data)
     return public(folder, data)
 
 
-@app.delete("/api/projects/{job}/cues/{cue_id}")
+@app.delete("/api/projects/{job}/cues/{cue_id}", dependencies=[Depends(_project_write)])
 def delete_cue(job: str, cue_id: int):
     folder = find_job(job)
     data = record(folder)
@@ -853,6 +935,7 @@ def delete_cue(job: str, cue_id: int):
     if len(data["cues"]) == before_len:
         raise HTTPException(404, "Cue not found.")
     data.pop("latest_export", None)
+    data.pop("scheduler", None)
     data["coverage"] = engine.coverage(data["cues"])
     storage.save(folder, data)
     return public(folder, data)
@@ -863,7 +946,7 @@ class RegenerateRequest(BaseModel):
     force_overwrite: bool = False
 
 
-@app.post("/api/projects/{job}/cues/{cue_id}/regenerate")
+@app.post("/api/projects/{job}/cues/{cue_id}/regenerate", dependencies=[Depends(_project_write)])
 def regenerate_cue(job: str, cue_id: int, body: RegenerateRequest):
     folder = find_job(job)
     data = record(folder)
@@ -900,6 +983,7 @@ def regenerate_cue(job: str, cue_id: int, body: RegenerateRequest):
         }
     )
     data.pop("latest_export", None)
+    data.pop("scheduler", None)
     data["coverage"] = engine.coverage(data["cues"])
     storage.save(folder, data)
     return {
@@ -920,6 +1004,8 @@ class ReanalyzeRequest(BaseModel):
 
 @app.post("/api/projects/{job}/reanalyze")
 def reanalyze_project(job: str, body: ReanalyzeRequest):
+    if body.mode == "offline" and "azure" in (body.stt, body.tts, body.ocr):
+        raise HTTPException(422, "Choose hybrid mode for Azure providers.")
     if "azure" in (body.stt, body.tts) and (
         not permitted("stt") or not os.getenv("AZURE_SPEECH_KEY") or not os.getenv("AZURE_SPEECH_REGION")
     ):
@@ -935,33 +1021,48 @@ def reanalyze_project(job: str, body: ReanalyzeRequest):
         if not src.is_file():
             raise HTTPException(404, "Source video missing.")
         duration = float(data["duration"])
-        wav = folder / "speech.wav"
-        media.ff("-i", src, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav)
-        busy = media.audible_spans(wav, duration)
-        media.waveform_peaks(wav, folder / "waveform.json")
-        events = engine.detect(folder, duration, limit=min(60, max(8, int(duration / 3))))
-        if body.stt == "azure":
-            phrases = Azure(providers=("speech",), guard=Guard(JOBS)).transcribe(wav, duration, busy) if busy else []
-            stt_provider = "azure-speech" if busy else "no-audible-audio"
-        else:
-            phrases, stt_provider = engine.transcribe(wav, busy, duration)
-        ocr_fn = engine.local_ocr
-        ocr_label = "local-tesseract" if shutil.which("tesseract") else "unavailable"
-        if body.ocr == "azure":
-            from vision import Vision
+        # Detect in isolation so partial runs cannot replace a reviewed cue's evidence.
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            work = Path(tmp)
+            shutil.copyfile(src, work / "source.mp4")
+            wav = work / "speech.wav"
+            media.ff("-i", src, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav)
+            busy = media.audible_spans(wav, duration)
 
-            ocr_fn = Vision(JOBS).read
-            ocr_label = "azure-vision"
-        new_cues = engine.annotate(events, phrases, folder, ocr=ocr_fn, transcript_available=not busy or bool(phrases))
-        preserved = [c for c in data.get("cues", []) if c.get("human_edited") or c.get("review_status") == "approved"]
-        merged = list(preserved)
-        next_id = max((c["id"] for c in merged), default=0) + 1
-        for nc in new_cues:
-            if any(abs(nc["at"] - pc["at"]) < 1.0 for pc in preserved):
-                continue
-            nc["id"] = next_id
-            next_id += 1
-            merged.append(nc)
+            events = engine.detect(work, duration, limit=min(60, max(8, int(duration / 3))))
+            if any(p.get("edited") for p in data.get("phrases", [])):
+                phrases = data["phrases"]
+                stt_provider = "reviewed transcript retained"
+            elif body.stt == "azure":
+                phrases = Azure(providers=("speech",), guard=Guard(JOBS)).transcribe(wav, duration, busy) if busy else []
+                stt_provider = "azure-speech" if busy else "no-audible-audio"
+            else:
+                phrases, stt_provider = engine.transcribe(wav, busy, duration)
+            ocr_fn = engine.local_ocr
+            ocr_label = "local-tesseract" if shutil.which("tesseract") else "unavailable"
+            if body.ocr == "azure":
+                from vision import Vision
+
+                ocr_fn = Vision(JOBS).read
+                ocr_label = "azure-vision"
+            new_cues = engine.annotate(events, phrases, work, ocr=ocr_fn, transcript_available=not busy or bool(phrases))
+            preserved = [c for c in data.get("cues", []) if c.get("user_created") or c.get("human_edited") or c.get("review_status") in ("approved", "rejected")]
+            merged = list(preserved)
+            next_id = max((c["id"] for c in merged), default=0) + 1
+            for cue in preserved:
+                engine.refresh_speech(cue, phrases, not busy or bool(phrases))
+            for nc in new_cues:
+                if len(merged) >= 60:
+                    break
+                if any(abs(nc["at"] - pc["at"]) < 1.0 for pc in preserved):
+                    continue
+                for key in ("before", "after"):
+                    filename = f"{key}-{uuid.uuid4().int}.jpg"
+                    (work / nc[key]).replace(folder / filename)
+                    nc[key] = filename
+                nc["id"] = next_id
+                next_id += 1
+                merged.append(nc)
         merged.sort(key=lambda c: (c["at"], c["id"]))
         data.update(
             {
@@ -978,9 +1079,10 @@ def reanalyze_project(job: str, body: ReanalyzeRequest):
                 "coverage": engine.coverage(merged),
             }
         )
+        _report_ocr(data["providers"], new_cues)
         data.pop("latest_export", None)
+        data.pop("scheduler", None)
         storage.save(folder, data)
-        wav.unlink(missing_ok=True)
         return public(folder, data)
     finally:
         slots.release()
@@ -993,7 +1095,7 @@ class PreviewRequest(BaseModel):
     rate: float = Field(default=1.0, ge=0.75, le=1.5)
 
 
-@app.post("/api/{job}/cues/{cue_id}/preview")
+@app.post("/api/{job}/cues/{cue_id}/preview", dependencies=[Depends(_project_write)])
 def preview_cue(job: str, cue_id: int, body: PreviewRequest):
     folder = find_job(job)
     data = record(folder)
@@ -1008,10 +1110,10 @@ def preview_cue(job: str, cue_id: int, body: PreviewRequest):
     wav_name = f"cue-{cue_id}-{digest}.wav"
     wav_path = previews / wav_name
     provider_used = "local"
+    if body.tts == "azure" and not availability()["speech_available"]:
+        raise ServiceError("Azure Speech F0 consent and settings required.")
     if not wav_path.is_file():
         if body.tts == "azure":
-            if not permitted("stt") or not os.getenv("AZURE_SPEECH_KEY") or not os.getenv("AZURE_SPEECH_REGION"):
-                raise ServiceError("Azure Speech F0 consent and settings required.")
             Azure(providers=("speech",), guard=Guard(JOBS)).synthesize(clean, wav_path, voice=body.voice, rate=body.rate)
             provider_used = f"azure-speech ({body.voice})"
         else:

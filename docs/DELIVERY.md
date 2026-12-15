@@ -1,4 +1,6 @@
-# Delivery Report — Engineering Handover
+# Studio 0.3.0 delivery report
+
+This is the historical baseline through `b5016b3`. See the [review workflow handoff](HANDOFF.md) for the integrated changes and current verification.
 
 ## Verified Implementation & Test Runs
 - **Backend & Integration Suite (`python -m pytest -v` inside `labcue-local` Docker image)**: **22 passed, 1 warning in 92.42s** across `tests/test_engine.py` (9 tests), `tests/test_project.py` (7 tests), and `tests/test_studio_features.py` (6 tests covering health, Azure overview defaults, waveform/strip extraction, cue CRUD, human-edit protection, real non-empty WAV preview, non-silent `description-track.wav`, rename/duplicate, XSS/CSV-injection/path-traversal/cross-site checks, batched Foundry & SSML prosody mocking, and async background analyze/render jobs).

@@ -19,7 +19,8 @@ def permitted(provider):
 
 
 class Guard:
-    def __init__(self, root):
+    def __init__(self, root, *, use_cache=True):
+        self.use_cache = use_cache
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
 
@@ -42,7 +43,7 @@ class Guard:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT value FROM cache WHERE key=?", (fingerprint,)).fetchone()
-            if row:
+            if self.use_cache and row:
                 return row[0]
             used = db.execute("SELECT units FROM usage WHERE month=? AND kind=?", (month, kind)).fetchone()
             if (used[0] if used else 0) + units > LIMITS[kind]:
@@ -52,6 +53,8 @@ class Guard:
                 (month, kind, units),
             )
         result = request()
+        if not self.use_cache:
+            return result
         with self._connect() as db:
             db.execute("INSERT OR REPLACE INTO cache VALUES(?,?)", (fingerprint, result))
         return result

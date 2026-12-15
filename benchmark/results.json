@@ -20,7 +20,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.788
+      "seconds": 0.743
     },
     {
       "case": "menu",
@@ -45,7 +45,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.704
+      "seconds": 0.847
     },
     {
       "case": "filter",
@@ -70,7 +70,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.789
+      "seconds": 1.069
     },
     {
       "case": "confirmation",
@@ -95,7 +95,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.867
+      "seconds": 0.91
     },
     {
       "case": "three states",
@@ -126,7 +126,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 1.59
+      "seconds": 2.342
     },
     {
       "case": "rapid",
@@ -155,7 +155,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.723
+      "seconds": 1.357
     },
     {
       "case": "brief cosmetic",
@@ -176,7 +176,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.738
+      "seconds": 1.261
     },
     {
       "case": "repeat state",
@@ -206,7 +206,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 1.147
+      "seconds": 1.165
     },
     {
       "case": "late change",
@@ -231,7 +231,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.768
+      "seconds": 1.142
     },
     {
       "case": "dense",
@@ -246,7 +246,8 @@
       ],
       "baseline_times": [
         1.0,
-        7.0
+        5.0,
+        9.0
       ],
       "enhanced_times": [
         1.0,
@@ -256,16 +257,16 @@
         9.0
       ],
       "baseline": {
-        "tp": 2,
+        "tp": 3,
         "fp": 0,
-        "fn": 3
+        "fn": 2
       },
       "enhanced": {
         "tp": 5,
         "fp": 0,
         "fn": 0
       },
-      "seconds": 1.293
+      "seconds": 2.274
     },
     {
       "case": "programming tutorial",
@@ -289,7 +290,7 @@
         "fp": 0,
         "fn": 1
       },
-      "seconds": 0.613
+      "seconds": 0.546
     },
     {
       "case": "presentation slides",
@@ -315,7 +316,7 @@
         "fp": 0,
         "fn": 1
       },
-      "seconds": 0.718
+      "seconds": 0.92
     },
     {
       "case": "math explanation",
@@ -342,7 +343,7 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 0.815
+      "seconds": 0.939
     },
     {
       "case": "educational diagram",
@@ -370,16 +371,16 @@
         "fp": 0,
         "fn": 0
       },
-      "seconds": 1.247
+      "seconds": 2.481
     }
   ],
   "baseline": {
-    "tp": 16,
+    "tp": 17,
     "fp": 1,
-    "fn": 10,
-    "precision": 0.9411764705882353,
-    "recall": 0.6153846153846154,
-    "f1": 0.744186046511628
+    "fn": 9,
+    "precision": 0.9444444444444444,
+    "recall": 0.6538461538461539,
+    "f1": 0.7727272727272727
   },
   "enhanced": {
     "tp": 24,
@@ -521,7 +522,7 @@
       }
     }
   },
-  "wall_seconds": 20.53,
+  "wall_seconds": 35.93,
   "human_description_evaluation": "pending",
   "azure_requests": 0
 }

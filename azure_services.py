@@ -8,7 +8,7 @@ import os
 import re
 import time
 import wave
-from urllib.parse import urlparse
+from pathlib import Path
 from xml.sax.saxutils import escape
 import httpx
 
@@ -37,6 +37,34 @@ def missing():
     return [key for key in REQUIRED if not os.getenv(key, "").strip()]
 
 
+def resource_endpoint(value, suffix):
+    """Validate a single HTTPS resource host, without credentials or overrides."""
+    host = value.strip().lower().removesuffix("/")
+    if not re.fullmatch(
+        r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\." + re.escape(suffix), host
+    ):
+        raise ServiceError("Set a standard Azure resource HTTPS endpoint.")
+    return host
+
+
+def availability():
+    from cloud_guard import permitted
+    from vision import Vision
+
+    def valid(check):
+        try:
+            check()
+            return True
+        except ServiceError:
+            return False
+
+    speech = permitted("stt") and valid(lambda: Azure(providers=("speech",)).recognition_url())
+    vision = permitted("ocr") and valid(Vision.settings)
+    foundry = permitted("foundry") and valid(lambda: Azure(providers=("foundry",)).foundry_url())
+    return {"speech_available": speech, "vision_available": vision, "foundry_available": foundry,
+            "configured": speech and foundry}
+
+
 class Azure:
     def __init__(self, transport=None, providers=("speech", "foundry"), guard=None):
         required = REQUIRED[:2] if providers == ("speech",) else REQUIRED[2:] if providers == ("foundry",) else REQUIRED
@@ -48,14 +76,14 @@ class Azure:
         self.transport = transport
 
     def post(self, service, url, **kwargs):
-        if self.transport is not None:
+        if isinstance(self.transport, httpx.MockTransport) and self.guard is None:
             return self._post(service, url, **kwargs)
         from cloud_guard import Guard
 
         kind = "foundry" if "Foundry" in service else "tts" if "synthesis" in service else "stt"
         payload = kwargs.get("content") or json.dumps(kwargs.get("json", {})).encode()
         units = 1 if kind == "foundry" else len(payload) if kind == "tts" else math.ceil(len(payload) / 32000)
-        guard = self.guard or Guard(os.getenv("LABCUE_DATA_DIR", "data"))
+        guard = self.guard or Guard(os.getenv("LABCUE_DATA_DIR", Path(__file__).resolve().parent / "data"))
         key = (
             kind.encode()
             + url.encode()
@@ -66,7 +94,8 @@ class Azure:
         return httpx.Response(200, content=guard.call(kind, units, key, lambda: self._post(service, url, **kwargs).content))
 
     def _request(self, method, service, url, **kwargs):
-        attempts = 2
+        # One budget reservation permits exactly one metered POST.
+        attempts = 2 if method == "GET" else 1
         for attempt in range(attempts):
             try:
                 with httpx.Client(timeout=httpx.Timeout(45, connect=8), transport=self.transport) as client:
@@ -76,7 +105,7 @@ class Azure:
                     raise ServiceError(f"{service} could not be reached. Check connectivity and the endpoint.") from exc
                 time.sleep(0.35)
                 continue
-            if response.status_code in (429, 503) and attempt == 0 and self.transport is None:
+            if response.status_code in (429, 503) and attempt + 1 < attempts:
                 time.sleep(0.5)
                 continue
             if not response.is_success:
@@ -99,11 +128,22 @@ class Azure:
             raise ServiceError("Use an Azure region identifier such as eastus.")
         return region
 
+    def recognition_url(self):
+        # New Speech resources may use their own subdomain for short audio.
+        region = self.region()
+        raw = os.getenv("AZURE_SPEECH_STT_ENDPOINT", "").strip()
+        prefix = (
+            resource_endpoint(raw, "cognitiveservices.azure.com") + "/stt"
+            if raw
+            else f"https://{region}.stt.speech.microsoft.com"
+        )
+        return prefix + "/speech/recognition/conversation/cognitiveservices/v1"
+
     def transcribe(self, wav, duration, audible):
         # The short-audio endpoint recognizes one utterance per request.
         # Split at measured quiet intervals, keep a small acoustic margin,
         # and convert each result offset back to the original video clock.
-        url = f"https://{self.region()}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1"
+        url = self.recognition_url()
         headers = {
             "Ocp-Apim-Subscription-Key": self.settings["AZURE_SPEECH_KEY"],
             "Content-Type": "audio/wav; codecs=audio/pcm; samplerate=16000",
@@ -209,7 +249,7 @@ class Azure:
                     if type(idx) is not int or idx not in valid or idx in seen or not isinstance(line, str):
                         raise ValueError
                     line = " ".join(line.split())
-                    if not 1 <= len(line) <= 240:
+                    if not 1 <= len(line) <= 240 or len(line.split()) > 14 or any(ord(c) < 32 for c in line):
                         raise ValueError
                     seen[idx] = line
             except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
@@ -219,21 +259,9 @@ class Azure:
         return [{**e, "text": seen[e["id"]], "provider": "azure-foundry"} for e in events if e["id"] in seen]
 
     def foundry_url(self):
-        p = urlparse(self.settings["AZURE_OPENAI_ENDPOINT"])
-        host = p.hostname or ""
-        valid_host = host.endswith(".openai.azure.com") or host.endswith(".services.ai.azure.com")
-        if (
-            p.scheme != "https"
-            or not valid_host
-            or p.username
-            or p.password
-            or p.port
-            or p.path not in ("", "/")
-            or p.query
-            or p.fragment
-        ):
-            raise ServiceError("Use a standard Azure OpenAI / Foundry HTTPS endpoint (*.openai.azure.com or *.services.ai.azure.com).")
-        return f"https://{host}/openai/v1/chat/completions"
+        raw = self.settings["AZURE_OPENAI_ENDPOINT"]
+        suffix = "services.ai.azure.com" if raw.lower().rstrip("/").endswith(".services.ai.azure.com") else "openai.azure.com"
+        return resource_endpoint(raw, suffix) + "/openai/v1/chat/completions"
 
     def synthesize(self, text, dest, voice="en-US-JennyNeural", rate=1.0):
         region = self.region()
@@ -273,11 +301,16 @@ class Azure:
         region = self.region()
         url = f"https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list"
         res = self._request("GET", "Azure Speech", url, headers={"Ocp-Apim-Subscription-Key": self.settings["AZURE_SPEECH_KEY"]})
-        voices = res.json()
-        return {"region": region, "voice_count": len(voices) if isinstance(voices, list) else 0}
+        try:
+            voices = res.json()
+            if not isinstance(voices, list) or not voices or not all(isinstance(v, dict) and v.get("ShortName") for v in voices):
+                raise ValueError
+        except ValueError as exc:
+            raise ServiceError("Azure Speech returned an invalid voice list.") from exc
+        return {"region": region, "voice_count": len(voices)}
 
     def verify_foundry(self):
-        """Minimal 1-token chat check to confirm Foundry deployment reachability."""
+        """Minimal text chat check to confirm Foundry deployment reachability."""
         payload = {
             "model": self.settings["AZURE_OPENAI_DEPLOYMENT"],
             "max_completion_tokens": 8,
@@ -289,5 +322,10 @@ class Azure:
             headers={"api-key": self.settings["AZURE_OPENAI_API_KEY"]},
             json=payload,
         )
-        data = res.json()
+        try:
+            data = res.json()
+            if not isinstance(data["choices"][0]["message"]["content"], str):
+                raise ValueError
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            raise ServiceError("Foundry returned an invalid chat response.") from exc
         return {"deployment": self.settings["AZURE_OPENAI_DEPLOYMENT"], "model": data.get("model")}

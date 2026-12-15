@@ -20,7 +20,7 @@ def write(root, data, placed):
 
     cues = data["cues"]
     report = {
-        **data,
+        **{k: v for k, v in data.items() if k != "latest_export"},
         "transcript": data["phrases"],
         "cues": placed,
         "events": cues,
@@ -32,21 +32,24 @@ def write(root, data, placed):
     ]
     (root / "captions.srt").write_text(
         "\n\n".join(
-            f'{i}\n{stamp(a).replace(".",",")} --> {stamp(b).replace(".",",")}\n{" ".join(t.split())}'
+            f'{i}\n{stamp(a).replace(".",",")} --> {stamp(b).replace(".",",")}\n{escape(" ".join(t.split()), quote=False)}'
             for i, (a, b, t) in enumerate(sorted(entries), 1)
         )
         + "\n",
         encoding="utf8",
     )
     text = [f"{stamp(p['start'])} Instructor: {p['text']}" for p in data["phrases"]]
-    text += [f"{stamp(c['at'])} Audio description ({c['status']}): {c['text']}" for c in placed]
+    text += [f"{stamp(c['start'] if c['start'] is not None else c['at'])} Audio description ({c['status']}): {c['text']}" for c in placed]
     text.sort()
     (root / "transcript.txt").write_text("\n".join(text), encoding="utf8")
     with (root / "events.csv").open("w", encoding="utf8", newline="") as f:
         w = csv.writer(f)
         w.writerow(["id", "timestamp", "classification", "description", "review", "placement"])
         statuses = {c["id"]: c["status"] for c in placed}
-        safe = lambda x: "'" + x if isinstance(x, str) and x.startswith(("=", "+", "-", "@", "\t", "\r")) else x
+        def safe(x):
+            if isinstance(x, str) and (x.startswith(("\t", "\r", "\n")) or x.lstrip().startswith(("=", "+", "-", "@"))):
+                return "'" + x
+            return x
         for c in cues:
             w.writerow(
                 [

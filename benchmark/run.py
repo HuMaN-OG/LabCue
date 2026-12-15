@@ -6,6 +6,7 @@ Run: python benchmark/run.py. No cloud calls or external datasets.
 import json
 import os
 import sys
+from unittest.mock import patch
 import tempfile
 import time
 from pathlib import Path
@@ -145,6 +146,11 @@ def write_results(output):
 
 if __name__ == "__main__":
     rows = []
+    # A request during an offline measurement is a failure, never a hardcoded zero.
+    def no_network(*args, **kwargs):
+        raise RuntimeError("Unexpected provider request during the offline benchmark")
+    guard = patch("httpx.Client.send", side_effect=no_network)
+    requests = guard.start()
     started = time.perf_counter()
     for name, changes, duration, category in CASES:
         with tempfile.TemporaryDirectory() as t:
@@ -213,7 +219,7 @@ if __name__ == "__main__":
         "scheduling": sched,
         "wall_seconds": round(time.perf_counter() - started, 2),
         "human_description_evaluation": "pending",
-        "azure_requests": 0,
+        "azure_requests": requests.call_count,
     }
     out_file = write_results(output)
     print(

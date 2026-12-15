@@ -1,7 +1,6 @@
 """Generate the original, synthetic teaching clip and hand-authored example cues."""
 import json
 import os
-import shutil
 import sys
 import tempfile
 from pathlib import Path

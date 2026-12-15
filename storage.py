@@ -28,6 +28,7 @@ def db(root):
 
 def save(folder, data):
     folder = Path(folder)
+    data["revision"] = data.get("revision", 0) + 1
     temp = folder / ("project-" + uuid.uuid4().hex + ".tmp")
     temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
     os.replace(temp, folder / "project.json")
@@ -99,7 +100,7 @@ def _project_summary(root: Path, job_id: str, title: str, updated: str):
 def list_projects(root):
     root = Path(root)
     with db(root) as conn:
-        rows = conn.execute("SELECT id,title,updated FROM projects ORDER BY updated DESC").fetchall()
+        rows = conn.execute("SELECT id,title,updated FROM projects ORDER BY updated DESC, rowid DESC").fetchall()
     items = []
     for job_id, title, updated in rows:
         item = _project_summary(root, job_id, title, updated)
