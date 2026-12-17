@@ -90,7 +90,7 @@ def record(folder):
 def public(folder, data):
     latest = data.get("latest_export")
     if latest and re.fullmatch("[0-9a-f]{32}", latest["version"]):
-        data = {**data, "latest_export": {**latest, "extended_ready": extended.ready(folder / latest["version"])}}
+        data = {**data, "latest_export": {**latest, **extended.status(folder / latest["version"], latest)}}
     return {k: v for k, v in data.items() if k != "busy"} | {
         "job": folder.name,
         "revision": data.get("revision", 0),
@@ -842,7 +842,7 @@ def extend_export(job: str, version: str, revision: int):
         if not re.fullmatch("[0-9a-f]{32}", version) or not latest or version != latest["version"]:
             raise HTTPException(409, "Reopen the current export before making a longer copy.")
         root = folder / version
-        if not extended.ready(root):
+        if extended.inspect_copy(root) is None:
             extended.validate(root, latest)
 
         def process(job_id):
@@ -864,7 +864,7 @@ def extended_file(job: str, version: str, name: str):
     if not re.fullmatch("[0-9a-f]{32}", version) or name not in extended.FILES:
         raise HTTPException(404)
     root = folder / version
-    if not (root / "review.json").is_file() or not extended.ready(root):
+    if extended.inspect_copy(root) is None:
         raise HTTPException(404)
     return FileResponse(root / "extended" / name)
 

@@ -23,6 +23,17 @@ When changing recognition, set `LABCUE_REQUIRE_ASR=yes` for the test run. Instal
 
 Describe which checks used real media, mock HTTP or live Azure in the pull request. Include a screenshot for visible UI changes. For new API fields, check older project records and document how existing clients behave.
 
+## Check the shipped audio tools
+
+The hosted Python runner can skip recognition when FFmpeg lacks usable ASR. Check the production image separately, without mounting any project data.
+
+```sh
+docker build -t labcue-local .
+docker run --rm --network none labcue-local python tools/check_offline_export.py
+```
+
+This check uses the 24-second synthetic lesson and a disposable directory. It requires at least two timed phrases, generates one late description, removes its extended captions and recovers them. The review and eight original files must keep their digests. The decoded lesson and saved voice each need at least 0.90 waveform similarity on this fixed fixture. This is a regression check for audio placement. A listener still needs to assess the words and the cut.
+
 ## Reproducing the extended checks
 
 Use a new virtual environment and the native prerequisites listed in the README. Install Playwright in that environment. Run the full upload suite and the optional accessibility pass against disposable projects.
@@ -35,7 +46,7 @@ npm install --prefix /tmp/labcue-axe --no-save axe-core@4.14.1
 python tools/browser_smoke.py --skip-upload --screenshots /tmp/labcue-axe-shots --axe /tmp/labcue-axe/node_modules/axe-core/axe.min.js
 ```
 
-Use a trusted local axe bundle. The optional pass runs on the temporary loopback server. It checks eight views at five widths and three theme or viewport combinations. It also checks the extended controls before and after generation at five widths and scans them at 390 and 1440 px. Also test keyboard navigation and review audio with a listener.
+Use a trusted local axe bundle. The optional pass runs on the temporary loopback server. It checks eight views at five widths and three theme or viewport combinations. It also checks the extended controls before generation, after generation and during repair at five widths and scans them at 390 and 1440 px. The smoke test uses Enter to jump to an inserted line. Only the built-in disposable server test alters a synthetic caption file to exercise local recovery. A supplied `--url` skips that step. Also test keyboard navigation and review audio with a listener.
 
 For the [evaluation protocol](docs/EVALUATION.md), keep the original fixtures and scoring code unchanged. Put new scenarios in a separate family. Save results outside the working tree with `LABCUE_BENCHMARK_OUT` while investigating. Report false alarms, misses and incomplete text even when the timing score improves.
 

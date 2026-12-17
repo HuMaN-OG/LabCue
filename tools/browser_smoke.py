@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True, axe_path=None):
+def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True, axe_path=None, disposable_data=None):
     shot_dir.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -172,7 +172,12 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True, axe_path=
         page.locator("video").evaluate("v => v.pause()")
         page.get_by_role("button", name="Original", exact=True).click()
         assert not pause_option.count()
+        page.get_by_role("button", name="Play cue 4 at 00:23.0 in Original").click()
+        page.wait_for_function("document.querySelector('video').currentTime >= 22")
+        page.locator("video").evaluate("v => v.pause()")
         page.get_by_role("button", name="Described", exact=True).click()
+        assert not page.get_by_role("button", name="Play cue 4 at").count()
+        page.get_by_role("button", name="Play cue 1 at").wait_for()
         page.screenshot(path=str(shot_dir / "05-exports.png"), full_page=True)
 
         # The longer version must use the saved audio and keep all original links.
@@ -196,13 +201,23 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True, axe_path=
             assert timing["standard_lines"] == 1 and timing["extended_lines"] == 2
             assert (Path(tmp) / "extended.mp4").read_bytes()[4:8] == b"ftyp"
             assert "A download confirmation appears." in (Path(tmp) / "extended.vtt").read_text("utf8")
-        page.locator("video").evaluate("v => {v.currentTime=23.5; return v.play()}")
+        hold, = timing["holds"]
+        assert hold["id"] == 4
+        jump = page.get_by_role("button", name="Play cue 4 at")
+        jump.focus()
+        jump.press("Enter")
+        page.wait_for_function("""start => {
+          const video = document.querySelector('video');
+          return !video.paused && video.currentTime >= start - 1 && video.currentTime < start;
+        }""", arg=hold["start"], timeout=5000)
+        page.wait_for_function("document.querySelector('button[aria-current=true]')?.ariaLabel?.startsWith('Play cue 4')")
         page.wait_for_function("document.querySelector('video').currentTime > 24")
         page.locator("video").evaluate("v => v.pause()")
+        assert page.locator("video").evaluate("v => v.currentTime") < hold["end"]
         page.set_viewport_size({"width": 1440, "height": 1130})
         page.locator("main").evaluate("e => e.scrollTop=0")
         page.wait_for_timeout(300)
-        page.screenshot(path=str(shot_dir / "15-extended-copy.png"))
+        page.screenshot(path=str(shot_dir / "16-narration-review.png"))
         page.set_viewport_size({"width": 1440, "height": 900})
 
         if axe_path:
@@ -222,6 +237,31 @@ def run_smoke(base_url: str, shot_dir: Path, test_upload: bool = True, axe_path=
         page.get_by_role("button", name="View Exports").click()
         page.get_by_role("link", name="Extended MP4", exact=True).wait_for()
         assert page.locator("a[download]").count() == 11
+
+        # Exercise damage only inside this script's temporary project, never --url.
+        if disposable_data is not None:
+            version = disposable_data / project["job"] / timing["version"]
+            vtt = version / "extended" / "extended.vtt"
+            assert vtt.resolve().is_relative_to(disposable_data.resolve())
+            vtt.write_text("WEBVTT\n\n", "utf8")
+            page.reload(wait_until="networkidle")
+            page.get_by_role("button", name="Launch Studio").first.click()
+            page.get_by_role("button", name="Open", exact=True).first.click()
+            page.get_by_role("button", name="View Exports").click()
+            repair = page.get_by_role("button", name="Rebuild extended copy")
+            repair.wait_for()
+            assert page.locator("a[download]").count() == 8
+            assert not page.get_by_role("button", name="Extended", exact=True).count()
+            if axe_path:
+                page.evaluate(Path(axe_path).read_text(encoding="utf8"))
+                check_copy(page, "Repair extended copy")
+                print("Recovery passed 2 additional axe scans and 5 width checks.")
+            page.screenshot(path=str(shot_dir / "17-repair-export.png"))
+            repair.click()
+            page.get_by_role("link", name="Extended MP4", exact=True).wait_for(timeout=60000)
+            assert len(starts) == 1 and page.locator("a[download]").count() == 11
+            assert "A download confirmation appears." in vtt.read_text("utf8")
+            assert (version / "extended" / "timing.json").is_file()
 
         # 9. Upload a different/sample video in Import view
         if test_upload:
@@ -333,7 +373,8 @@ if __name__ == "__main__":
                             break
                     except OSError:
                         time.sleep(0.25)
-                run_smoke(f"http://127.0.0.1:{port}", Path(args.screenshots), test_upload=not args.skip_upload, axe_path=args.axe)
+                run_smoke(f"http://127.0.0.1:{port}", Path(args.screenshots), test_upload=not args.skip_upload,
+                          axe_path=args.axe, disposable_data=Path(td))
             finally:
                 server.terminate()
                 server.wait(timeout=10)

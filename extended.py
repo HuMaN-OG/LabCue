@@ -1,15 +1,19 @@
 """Optional extended description made only from a completed, local export."""
 
+import hashlib
 import json
 import math
 import re
 import shutil
+import uuid
+import wave
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
 import media
-from timeline import captions, stamp
+from timeline import caption_text, stamp
 
 FILES = {"extended.mp4", "extended.vtt", "timing.json"}
 FPS = 24
@@ -20,8 +24,64 @@ PAD = 3  # 125 ms on each side of the additional voice
 PCM = ("-vn", "-ac", "2", "-ar", str(RATE), "-f", "s16le")
 
 
-def ready(root):
-    return all((root / "extended" / name).is_file() for name in FILES)
+def _digest(path):
+    with path.open("rb") as video:
+        return hashlib.file_digest(video, "sha256").hexdigest()
+
+
+def _signature(path):
+    # A rename, edit or truncation invalidates the cached check, including on
+    # subsequent video range requests. Never cache transcripts or media bytes.
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Missing export file.")
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def inspect_copy(root):
+    """Return verified playback times or None. Never serve a partial bundle."""
+    output = root / "extended"
+    if not output.is_dir() or output.is_symlink():
+        return None
+    try:
+        files = [root / "review.json", *(output / name for name in sorted(FILES))]
+        return _checked_copy(root, tuple(_signature(path) for path in files))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        return None
+
+
+@lru_cache(maxsize=32)
+def _checked_copy(root, signature):
+    output = root / "extended"
+    review = json.loads((root / "review.json").read_text("utf8"))
+    info = json.loads((output / "timing.json").read_text("utf8"))
+    if info["version"] != root.name:
+        raise ValueError("Wrong export version.")
+    timing, expected = _timeline(review, info)
+    if (output / "extended.vtt").read_text("utf8") != expected:
+        raise ValueError("Captions do not match the saved review.")
+    video = output / "extended.mp4"
+    # Older bundles predate the checksum. Check their streams and timeline too.
+    _probe(video, info["total_frames"])
+    if "video_sha256" in info and info["video_sha256"] != _digest(video):
+        raise ValueError("The extended video changed.")
+    return timing
+
+
+def status(root, latest):
+    timing = inspect_copy(root)
+    if timing is not None:
+        return {"extended_ready": True, "extended_timing": timing}
+    result = {"extended_ready": False}
+    if any(c["start"] is None for c in latest["cues"]):
+        try:
+            validate(root, latest)
+        except media.MediaError:
+            result["extended_issue"] = "missing_source"
+        else:
+            if (root / "extended").exists() or (root / ".extended-work").exists():
+                result["extended_issue"] = "incomplete"
+    return result
 
 
 def validate(root, latest):
@@ -30,14 +90,33 @@ def validate(root, latest):
         raise media.MediaError("All selected lines already fit in the standard video.")
     if not (root / "described.mp4").is_file() or not (root / "review.json").is_file():
         raise media.MediaError("The standard export is incomplete. Generate it again.")
+    try:
+        review = json.loads((root / "review.json").read_text("utf8"))
+        if review["cues"] != latest["cues"]:
+            raise ValueError
+    except (KeyError, OSError, TypeError, ValueError, RecursionError):
+        raise media.MediaError("The saved review changed. Generate a new standard export first.") from None
     for row in missed:
         name = f"pause-{row['id']}.wav"
         if (
             not re.fullmatch(r"pause-[1-9][0-9]*\.wav", name)
             or row.get("pause_audio") != name
+            or (root / name).is_symlink()
             or not (root / name).is_file()
         ):
             raise media.MediaError("Missing saved narration. Generate a new standard export first.")
+        try:
+            with wave.open(str(root / name), "rb") as wav:
+                count = wav.getnframes()
+                length = count / wav.getframerate()
+                if not count or abs(length - row["length"]) > 1 / wav.getframerate():
+                    raise ValueError
+                # A truncated file can still have a valid WAV header.
+                wav.setpos(count - 1)
+                if len(wav.readframes(1)) != wav.getnchannels() * wav.getsampwidth():
+                    raise ValueError
+        except (EOFError, OSError, ValueError, KeyError, TypeError, wave.Error, ZeroDivisionError):
+            raise media.MediaError("Incomplete saved narration. Generate a new standard export first.") from None
     return sorted(missed, key=lambda row: (row["at"], row["id"]))
 
 
@@ -80,10 +159,12 @@ def _assemble(root, work, data, missed, mixed, frames, checkpoint):
         "-i",
         root / "described.mp4",
         "-af",
-        f"aresample={RATE},apad,atrim=end_sample={frames * SAMPLES}",
+        f"aresample={RATE},apad=pad_len={SAMPLES},atrim=end_sample={frames * SAMPLES}",
         *PCM,
         base,
     )
+    if base.stat().st_size != frames * FRAME_BYTES:
+        raise media.MediaError("Incomplete standard audio. Generate a new standard export first.")
     holds = []
     cursor = 0
     inserted = 0
@@ -142,6 +223,49 @@ def _shift(rows, holds):
             yield {**row, "start": left + offset / FPS, "end": right + offset / FPS}
 
 
+def _timeline(review, info):
+    """Derive both player positions and captions from one checked 24 Hz clock."""
+    rows = review["cues"]
+    frames = math.ceil(review["duration"] * FPS)
+    mixed = [row for row in rows if row["start"] is not None]
+    missed = sorted((row for row in rows if row["start"] is None), key=lambda row: (row["at"], row["id"]))
+    holds = info["holds"]
+    if (
+        not missed or info["fps"] != FPS or info["source_frames"] != frames
+        or info["standard_lines"] != len(mixed) or info["extended_lines"] != len(rows)
+        or len({row["id"] for row in rows}) != len(rows) or len(holds) != len(missed)
+    ):
+        raise ValueError("Inconsistent extended export counts.")
+    previous = offset = 0
+    extra = []
+    for cue, hold in zip(missed, holds, strict=True):
+        cut, added = hold["source_frame"], hold["added_frames"]
+        start, end = hold["start"], hold["end"]
+        if (
+            type(cut) is not int or type(added) is not int or hold["id"] != cue["id"]
+            or not max(previous, min(frames, math.ceil(cue["at"] * FPS) + 1)) <= cut <= frames
+            or any(c["start"] < cut / FPS < c["end"] for c in mixed)
+            or start != (cut + offset + PAD) / FPS or not start < end
+            or not math.isclose(end - start, cue["length"], abs_tol=2 / RATE)
+            or added != math.ceil(round((end - start) * RATE) / SAMPLES) + PAD * 2
+        ):
+            raise ValueError("Invalid extended narration interval.")
+        extra.append({**hold, "text": cue["text"]})
+        previous = cut
+        offset += added
+    if frames + offset != info["total_frames"]:
+        raise ValueError("Inconsistent extended duration.")
+    shifted = list(_shift(mixed, holds))
+    if len(shifted) != len(mixed):
+        raise ValueError("Missing standard narration.")
+    lines = sorted(shifted + extra, key=lambda c: c["start"])
+    timing = {
+        "duration": info["total_frames"] / FPS,
+        "lines": [{"id": c["id"], "start": c["start"], "end": c["end"]} for c in lines],
+    }
+    return timing, caption_text(_shift(review["phrases"], holds), lines)
+
+
 def _encode(root, work, output, frames, holds):
     total = frames + sum(h["added_frames"] for h in holds)
     # Delay subsequent frames. The second fps filter repeats the last visible
@@ -186,18 +310,40 @@ def _encode(root, work, output, frames, holds):
         "+faststart",
         output,
     )
-    probe = media.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", output])
+    _probe(output, total)
+    return total
+
+
+def _probe(output, total):
+    probe = media.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+                       "-f", "mov", "-show_streams", "-of", "json", output], timeout=15)
     streams = {s["codec_type"]: s for s in json.loads(probe.stdout)["streams"]}
     if int(streams["video"]["nb_frames"]) != total or any(
-        abs(float(streams[k]["duration"]) - total / FPS) > 1 / FPS for k in ("audio", "video")
+        not math.isclose(float(streams[k]["duration"]), total / FPS, abs_tol=1 / FPS)
+        for k in ("audio", "video")
     ):
         raise media.MediaError("Extended video and audio lengths disagree. Standard export retained.")
-    return total
+
+
+def _publish(root, output):
+    # A directory rename cannot replace a non-empty directory on Windows or
+    # POSIX. Keep a damaged copy private, including any manually edited files.
+    target = root / "extended"
+    if not target.exists():
+        output.rename(target)
+        return
+    prior = root / (".extended-prior-" + uuid.uuid4().hex)
+    target.rename(prior)
+    try:
+        output.rename(target)
+    except BaseException:
+        prior.rename(target)
+        raise
 
 
 def build(root: Path, data, progress):
     latest = data["latest_export"]
-    if ready(root):
+    if inspect_copy(root) is not None:
         return {"version": root.name, "cached": True}
     missed = validate(root, latest)
     mixed = [row for row in latest["cues"] if row["start"] is not None]
@@ -218,8 +364,6 @@ def build(root: Path, data, progress):
         progress(2, "Holding the picture while each extra line plays")
         total = _encode(root, work, output / "extended.mp4", frames, holds)
         progress(3, "Aligning instructor and description captions")
-        extra = [dict(h, text=c["text"]) for h, c in zip(holds, missed, strict=True)]
-        captions(output / "extended.vtt", _shift(data["phrases"], holds), [*_shift(mixed, holds), *extra])
         report = {
             "version": root.name,
             "fps": FPS,
@@ -228,10 +372,16 @@ def build(root: Path, data, progress):
             "standard_lines": len(mixed),
             "extended_lines": len(mixed) + len(holds),
             "holds": holds,
+            "video_sha256": _digest(output / "extended.mp4"),
         }
+        review = json.loads((root / "review.json").read_text("utf8"))
+        if review["cues"] != latest["cues"] or review["phrases"] != data["phrases"]:
+            raise media.MediaError("The saved review changed. Generate a new standard export first.")
+        _, text = _timeline(review, report)
+        (output / "extended.vtt").write_text(text, encoding="utf8")
         (output / "timing.json").write_text(json.dumps(report, indent=2), encoding="utf8")
         progress(4, "Saving extended video and captions")
-        output.rename(root / "extended")
+        _publish(root, output)
         return {"version": root.name, "cached": False}
     finally:
         shutil.rmtree(work, ignore_errors=True)

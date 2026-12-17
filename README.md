@@ -15,8 +15,11 @@ The default workflow runs on one local computer. No Azure account is needed for 
 3. Preview a short line such as “Only the two stations needing review remain.” Approve it and choose **Generate Video**. Use **Add Cue** for a missed event.
 4. In **Exports**, compare **Original** and **Described**. Check the number narrated in the MP4 alongside detected speech overlap. With dense speech, the player can pause to read remaining lines. The standard MP4 and its captions stay on the original clock.
 5. When a line misses the mix, choose **Create extended copy**. Play **Extended** and download **Extended MP4** with **Extended VTT**. The picture and instructor pause for the extra words. This longer version reuses saved speech locally. For a quick example, add a description at 00:23 in the worked example and approve “A download confirmation appears.” before generating the standard export.
+6. Select a time beside a cue to play from one second before it. **Original** uses the visual change, **Described** uses the standard narration and **Extended** includes the time added by earlier pauses. Listen for an interrupted word at each pause and check the caption against the audio.
 
-[Transcript editor](docs/screenshots/11-review-transcript.png) · [Phone layout](docs/screenshots/12-studio-mobile.png) · [Paused playback](docs/screenshots/13-paused-description.png) · [Extended video](docs/screenshots/15-extended-copy.png) · [Evaluation](docs/screenshots/08-evaluation.png)
+If the longer download fails its checks, reopen the project and choose **Rebuild extended copy**. LabCue reuses the saved voice locally and keeps the prior files in the project folder. If the source files are missing, check the selected speech provider before generating a new standard export.
+
+[Transcript editor](docs/screenshots/11-review-transcript.png) · [Phone layout](docs/screenshots/12-studio-mobile.png) · [Paused playback](docs/screenshots/13-paused-description.png) · [Review extended narration](docs/screenshots/16-narration-review.png) · [Repair a copy](docs/screenshots/17-repair-export.png) · [Evaluation](docs/screenshots/08-evaluation.png)
 
 ## Local setup
 

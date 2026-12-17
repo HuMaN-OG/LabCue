@@ -47,3 +47,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build multi-stage Docker image
         run: docker build -t labcue-local .
+      - name: Verify offline recognition, narration and repair in the runtime image
+        run: docker run --rm --network none labcue-local python tools/check_offline_export.py
