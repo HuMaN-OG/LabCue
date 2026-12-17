@@ -2,6 +2,8 @@
 
 ## Unreleased · Detect and review small changes
 
+- Play from a cue in the selected video. In the longer copy, the times of existing descriptions include all earlier pauses.
+- Hide incomplete extended downloads, check the captions against the saved review and allow local repair with the original narration. Retain the damaged files privately for recovery.
 - Inspect persistent local changes in the cue editor. Search OCR, nearby speech and narration. Restore withheld suggestions for review.
 - Compare both 4 Hz algorithms on identical video, review OCR failures and measure optional pause fitting separately.
 - Keep the standard MP4 on the source clock. Offer paused playback and a separate longer download with retimed captions for missed descriptions.

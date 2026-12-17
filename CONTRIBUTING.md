@@ -35,7 +35,7 @@ npm install --prefix /tmp/labcue-axe --no-save axe-core@4.14.1
 python tools/browser_smoke.py --skip-upload --screenshots /tmp/labcue-axe-shots --axe /tmp/labcue-axe/node_modules/axe-core/axe.min.js
 ```
 
-Use a trusted local axe bundle. The optional pass runs on the temporary loopback server. It checks eight views at five widths and three theme or viewport combinations. It also checks the extended controls before and after generation at five widths and scans them at 390 and 1440 px. Also test keyboard navigation and review audio with a listener.
+Use a trusted local axe bundle. The optional pass runs on the temporary loopback server. It checks eight views at five widths and three theme or viewport combinations. It also checks the extended controls before generation, after generation and during repair at five widths and scans them at 390 and 1440 px. The smoke test uses Enter to jump to an inserted line. Only the built-in disposable server test alters a synthetic caption file to exercise local recovery. A supplied `--url` skips that step. Also test keyboard navigation and review audio with a listener.
 
 For the [evaluation protocol](docs/EVALUATION.md), keep the original fixtures and scoring code unchanged. Put new scenarios in a separate family. Save results outside the working tree with `LABCUE_BENCHMARK_OUT` while investigating. Report false alarms, misses and incomplete text even when the timing score improves.
 

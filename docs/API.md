@@ -65,3 +65,16 @@ Older clients may omit a revision and lose optimistic concurrency checks. On 409
 Refresh `GET /api/projects/{job}` after completion. The server derives `latest_export.extended_ready` from the complete bundle on disk. No review revision or standard file changes. Repeating the same request reuses a completed copy. An older project missing the saved WAVs needs a fresh standard render. Check the chosen speech provider and consent before regenerating.
 
 The extended MP4 runs at 24 frames per second. In `timing.json` each hold records the cue ID, `source_frame` (number of source frames consumed), `added_frames` and the voice interval `start` to `end` on the **extended** clock, in seconds. A hold begins after the consumed frames and all earlier insertions. Source playback resumes at that same cut. Pair this video with `extended.vtt`. The standard SRT, VTT, WAV, review JSON, events and overlap measurement still use the original clock.
+
+### Checking and repairing a copy
+
+Read the optional fields under `latest_export` on the project response. Older clients can continue using `extended_ready`. These fields are derived on read and leave the saved review and its revision unchanged.
+
+| Response | Meaning and action |
+| --- | --- |
+| `extended_ready: true` | `extended_timing.duration` is the total length in seconds. Each item in `extended_timing.lines` has `id`, `start` and `end` on the longer clock, ordered by playback. Match by cue ID. |
+| `extended_ready: false`, no issue | No checked copy exists yet. Create one if the standard mix missed a line and the saved voice is available. |
+| `extended_issue: "incomplete"` | All three extended URLs return 404. Wait for any active job to finish. Use the same revision-checked `POST …/extend` to rebuild from the saved local audio. |
+| `extended_issue: "missing_source"` | The standard files or saved narration failed a prerequisite check. Check settings and consent before requesting another standard render. |
+
+LabCue compares the WebVTT text and times with the saved review, checks hold order and duration, and probes the video and audio streams. New timing files include `video_sha256`. Older copies still receive the timeline, caption and stream checks. The server reuses successful checks while file identities, sizes and timestamps stay unchanged. A checksum detects accidental changes. It cannot authenticate a bundle supplied by someone else.

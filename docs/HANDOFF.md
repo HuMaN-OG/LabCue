@@ -1,6 +1,28 @@
-# LabCue engineering handoff · 15 December 2026
+# LabCue engineering handoff · 17 December 2026
 
-[LC-02](https://github.com/HuMaN-OG/LabCue/issues/3) tracks the current work. Codex owns integration on `codex/labcue-localized-review`. Antigravity owns independent Windows, Docker, Azure and recording checks. Read the latest PR state and fetch the remote before continuing.
+Codex owns [LC-03](https://github.com/HuMaN-OG/LabCue/issues/7) on `codex/labcue-export-recovery` from [PR 6](https://github.com/HuMaN-OG/LabCue/pull/6) at `e25460f`. Use issue 7 for the final review commit and CI links. [LC-02](https://github.com/HuMaN-OG/LabCue/issues/3) tracks the earlier reviews. Antigravity owns independent Windows, Docker, Azure and recording checks.
+
+## Current integration state
+
+At pickup, main was still `d5a174d`. PR 4 at `9835cd8` and PR 5 at `64360a4` target main. PR 6 targets PR 5. All three CI runs passed. No new independent reviews or private recording results appeared on GitHub. Antigravity’s Windows commit `e1fd1e3` remains intact. Keep each review head fixed. After a base merges, verify ancestry and retarget its follow-up before a new review. The branch list reported no protection and the ruleset list was empty. The integration lacked access to the administrative protection endpoint.
+
+### Export recovery and playback
+
+On PR 6 a synthetic five-second project accepted a changed caption as a cached success. Removing the VTT hid the extended links but every retry failed because the damaged directory still existed.
+
+- `84bff7d` verifies audio and video lengths, timing, captions and a checksum on newly generated videos. A fresh local build keeps the damaged files private and restores them if publication fails. A short source soundtrack can no longer be replaced with an arbitrarily long silent tail. See [the API contract](API.md#checking-and-repairing-a-copy) and [retention notes](../SECURITY.md#data-and-retention).
+- `b8b2ad4` adds [timestamp playback](screenshots/16-narration-review.png) for each edition and [a repair action](screenshots/17-repair-export.png). Check the extended times of existing narration after an insertion as well as the inserted lines themselves.
+
+| Local Linux check | Observed result |
+| --- | --- |
+| Python 3.12 with `LABCUE_REQUIRE_ASR=yes` | 80 passed in 92.05 s. One existing Starlette TestClient deprecation warning. |
+| Frontend and dependencies | Clean npm install, typecheck, production build and `pip check` passed. The npm audit reported zero known vulnerabilities. |
+| Chromium 158 and axe-core 4.14.1 | The disposable browser workflow passed upload, keyboard playback, eight standard and three extended downloads, reopen, simulated caption damage and local repair. 30 automated accessibility scans and 55 width checks passed. |
+| Persistence | Four successive native Uvicorn processes reused the same temporary data. A missing VTT and abandoned staging directory were recovered on explicit retry. The review and eight standard files kept identical SHA-256 digests. The repaired version reopened and its inserted caption matched. |
+| Dense synthetic speech | The standard mixes held 0/6 and 0/60. All 6 and 60 added captions matched at 40.542 and 465.417 s. Retained audio similarities were 0.999694 and 0.999688. Detection and scheduling algorithms were unchanged. |
+| Azure | The local configuration checks for Speech, Vision and Foundry lacked settings. No live Azure calls or service deployment. |
+
+The older files have no stored video checksum. Their metadata, captions and stream lengths can still be checked. The new digest cannot establish the authenticity of an untrusted folder. Manual listening and screen reader review remain open. The earlier real recording is still awaiting an independent repeat.
 
 ## Extended export follow-up
 
@@ -53,18 +75,19 @@ A separate 163.37 s, 1080p unlabelled software recording produced 11 detections,
 
 ## Next assignments
 
-1. **Antigravity on Windows**. Fetch both proposed heads. Test each separately against current main and report the exact SHA. For PR 4 verify a conflicting port and a failed build leave the existing container intact. Exercise a custom port, stopped container, unhealthy response, startup timeout, both entry points and data persistence.
+1. **Antigravity on Windows**. Test PR 4 against its base and report the exact SHA. Verify a conflicting port and a failed build leave the existing container intact. Exercise a custom port, stopped container, unhealthy response, startup timeout, both entry points and data persistence.
 2. **Antigravity on Docker**. Rebuild the analysis branch. Run [the contribution checks](../CONTRIBUTING.md). Confirm the code comment, slide number, operator zoom and the two known OCR limitations. Repeat stale-tab reanalysis and an interrupted job.
 3. **Antigravity on recordings**. Repeat the six-line recording with the same text, voice and selections. Compare fitting disabled and enabled. Check the local paused player, including skip, seek, replay and muted playback. Record mixed lines, player-only lines, missed cues and overlap against reviewed speech separately. On the extended branch, download the longer copy and its own VTT. Run the private verification command, listen at each hold and report duration, matching lines and any interrupted or repeated words. See [the protocol](EVALUATION.md).
 4. **Azure owner**. Run the [non-network preflight](AZURE.md) first. Live calls require explicit consent and existing approved resources. Report only sanitized operation results. Leave paid services disabled without authorization.
-5. **Codex**. Recheck remote heads, reviews, CI and branch rules. Resolve reproducible regressions in a focused commit. Keep the follow-up PRs pending independent review and merge authorization.
+5. **Antigravity on LC-03**. On a disposable synthetic copy, run the browser smoke test after a Docker restart. Check playback from the displayed times before and after holds. Confirm a damaged VTT hides all three extra downloads and a local rebuild restores them. Report any Windows file locking failures and the exact head on issue 7. Leave the private recording untouched.
+6. **Codex**. Recheck remote heads, reviews, CI and branch rules. Resolve reproducible regressions in a focused commit. Keep the follow-up PRs pending independent review and merge authorization.
 
 ## Copyable prompts
 
 **For Antigravity**
 
-> Work only on HuMaN-OG/LabCue. Read AGENTS.md, issue 3 and this handoff. Fetch the current remote PR heads into separate clean worktrees and preserve local changes. First repeat the same six approved lines from the private recording on the extended export branch. Keep the same voice and rate. Compare the standard mix, fit enabled, optional paused player and longer MP4. Check captions, synchronization, cancellation, reopen and restart. Follow docs/EVALUATION.md and run tools/verify_extended.py locally. Report aggregate results only. Then test PR 5 independently on Docker and PR 4 on Windows using the assignments above. Run the non-network Azure preflight. Live calls require explicit consent and existing approved resources. Return a PASS, FAIL or BLOCKED per exact SHA, commands, counts, sanitized defects, screenshots of synthetic data and skipped checks. Do not provision resources, merge, publish media or expose the app.
+> Work only on HuMaN-OG/LabCue. Read AGENTS.md, issues 3 and 7 and the current handoff. Preserve local changes in separate worktrees. Test the issue 7 recovery branch on disposable synthetic data, then follow the independent Windows, Docker and recording checks above. Use docs/EVALUATION.md and tools/verify_extended.py locally. Report a PASS, FAIL or BLOCKED for each exact SHA, commands, aggregate results, sanitized defects and skipped checks. Keep recordings and project data private. Use only the non-network Azure preflight unless live calls have explicit consent and existing approved resources. Do not provision resources, merge or deploy.
 
 **For Codex**
 
-> Resume HuMaN-OG/LabCue only. Read AGENTS.md, issue 3, the open PRs, docs/HANDOFF.md and Antigravity’s newest per-SHA evidence. Verify the base and head relationships, CI and branch rules. Preserve all review heads. Prioritize any reproducible lost speech, mismatched captions, crash recovery or stale data. Check the private trial results separately from synthetic evidence. Run the affected suites and update GitHub and this handoff. Use the connected GitHub app. Leave admin metadata pending if unavailable. No merge of follow-ups, paid resources or public deployment without explicit authorization.
+> Resume HuMaN-OG/LabCue only. Read AGENTS.md, issues 3 and 7, the open PRs, docs/HANDOFF.md and Antigravity’s newest per-SHA evidence. Verify the base and head relationships, CI and branch rules. Preserve all review heads. Prioritize new reproducible defects in speech, captions, recovery and stale data. Keep private trial results separate from synthetic evidence. Run the affected suites and update GitHub and this handoff. Leave admin metadata pending if unavailable. No merge of follow-ups, paid resources or public deployment without explicit authorization.
