@@ -1,13 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { Cue, ExportVersion } from "../types";
 
+export interface PlaybackControls {
+  playFrom: (start: number) => void;
+}
+
 interface Props {
+  ref: Ref<PlaybackControls>;
+  onPosition: (time: number) => void;
   job: string;
   latest: ExportVersion;
   view: "Original" | "Described" | "Extended";
 }
 
-export function DescriptionPlayer({ job, latest, view }: Props) {
+export function DescriptionPlayer({ ref, onPosition, job, latest, view }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const heard = useRef(new Set<number>());
@@ -18,7 +24,8 @@ export function DescriptionPlayer({ job, latest, view }: Props) {
   const source = view === "Original" ? "/api/" + job + "/media/source.mp4" :
     base + (view === "Extended" ? "extended/extended.mp4" : "described.mp4");
   const captions = base + (view === "Extended" ? "extended/extended.vtt" : "captions.vtt");
-  const remaining = latest.cues.filter(c => c.start == null && c.pause_audio);
+  const remaining = latest.extended_issue === "missing_source" ? [] :
+    latest.cues.filter(c => c.start == null && c.pause_audio);
 
   useEffect(() => () => {
     audio.current?.pause();
@@ -40,6 +47,20 @@ export function DescriptionPlayer({ job, latest, view }: Props) {
     const time = video.current?.currentTime ?? 0;
     heard.current = new Set(remaining.filter(c => c.at < time - .05).map(c => c.id));
   }
+
+  useImperativeHandle(ref, () => ({
+    playFrom(start) {
+      const player = video.current;
+      if (!player) return;
+      stop();
+      setWarning("");
+      player.currentTime = Math.max(0, start - 1);
+      player.scrollIntoView({ block: "nearest" });
+      void player.play().catch(error => {
+        if (error.name !== "AbortError") setWarning("Press Play to listen from this point.");
+      });
+    },
+  }));
 
   function checkCue() {
     const player = video.current;
@@ -72,7 +93,10 @@ export function DescriptionPlayer({ job, latest, view }: Props) {
         poster={"/api/" + job + "/media/poster.jpg"}
         className="w-full aspect-video bg-black"
         src={source}
-        onTimeUpdate={checkCue}
+        onTimeUpdate={e => {
+          onPosition(e.currentTarget.currentTime);
+          checkCue();
+        }}
         onEnded={checkCue}
         onSeeking={resetAfterSeek}
         onPlay={() => { if (audio.current) stop(); }}

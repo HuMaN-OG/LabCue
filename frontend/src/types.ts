@@ -64,6 +64,11 @@ export interface Coverage {
 
 export interface ExportVersion {
   extended_ready?: boolean;
+  extended_issue?: "missing_source" | "incomplete";
+  extended_timing?: {
+    duration: number;
+    lines: Array<{ id: number; start: number; end: number }>;
+  };
   version: string;
   cues: Cue[];
   voice?: string;
