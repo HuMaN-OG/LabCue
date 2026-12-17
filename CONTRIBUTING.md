@@ -23,6 +23,17 @@ When changing recognition, set `LABCUE_REQUIRE_ASR=yes` for the test run. Instal
 
 Describe which checks used real media, mock HTTP or live Azure in the pull request. Include a screenshot for visible UI changes. For new API fields, check older project records and document how existing clients behave.
 
+## Check the shipped audio tools
+
+The hosted Python runner can skip recognition when FFmpeg lacks usable ASR. Check the production image separately, without mounting any project data.
+
+```sh
+docker build -t labcue-local .
+docker run --rm --network none labcue-local python tools/check_offline_export.py
+```
+
+This check uses the 24-second synthetic lesson and a disposable directory. It requires at least two timed phrases, generates one late description, removes its extended captions and recovers them. The review and eight original files must keep their digests. The decoded lesson and saved voice each need at least 0.90 waveform similarity on this fixed fixture. This is a regression check for audio placement. A listener still needs to assess the words and the cut.
+
 ## Reproducing the extended checks
 
 Use a new virtual environment and the native prerequisites listed in the README. Install Playwright in that environment. Run the full upload suite and the optional accessibility pass against disposable projects.

@@ -24,6 +24,10 @@ On PR 6 a synthetic five-second project accepted a changed caption as a cached s
 
 The older files have no stored video checksum. Their metadata, captions and stream lengths can still be checked. The new digest cannot establish the authenticity of an untrusted folder. Manual listening and screen reader review remain open. The earlier real recording is still awaiting an independent repeat.
 
+### Runtime verification
+
+The hosted Python job skipped recognition on PRs 4, 5, 6 and the [first run of the recovery branch](https://github.com/HuMaN-OG/LabCue/actions/runs/50044023223). The [offline image check](../CONTRIBUTING.md#check-the-shipped-audio-tools) requires actual speech recognition, synthesis, decoding and caption recovery. A native Linux run recognized three phrases and restored the one inserted line. A separate run with a missing model failed as expected. See [issue 7](https://github.com/HuMaN-OG/LabCue/issues/7) for the latest image result. This check uses temporary files. Persistence across Docker Desktop restarts remains with Antigravity.
+
 ## Extended export follow-up
 
 Codex worked in `codex/labcue-extended-export` from `64360a4` so the independently reviewable heads of [#4](https://github.com/HuMaN-OG/LabCue/pull/4) and [#5](https://github.com/HuMaN-OG/LabCue/pull/5) stay fixed. The follow-up targets the branch of #5. Check [issue 3](https://github.com/HuMaN-OG/LabCue/issues/3) for the final SHAs and CI links. Do not merge a follow-up into a head already under review.
