@@ -45,7 +45,7 @@ def stamp(seconds):
     return f"{value // 3600000:02}:{value // 60000 % 60:02}:{value // 1000 % 60:02}.{value % 1000:03}"
 
 
-def captions(path: Path, phrases, cues):
+def caption_text(phrases, cues):
     entries = [(p["start"], p["end"], p["text"]) for p in phrases]
     entries += [(c["start"], c["end"], "[Audio description] " + c["text"])
                 for c in cues if c["start"] is not None]
@@ -54,7 +54,11 @@ def captions(path: Path, phrases, cues):
     for start, end, text in sorted(entries):
         plain = " ".join(text.split())
         lines.extend([f"{stamp(start)} --> {stamp(end)}", escape(plain), ""])
-    path.write_text("\n".join(lines) + "\n", encoding="utf8")
+    return "\n".join(lines) + "\n"
+
+
+def captions(path: Path, phrases, cues):
+    path.write_text(caption_text(phrases, cues), encoding="utf8")
 
 
 def optimized_schedule(cues, phrases, duration):

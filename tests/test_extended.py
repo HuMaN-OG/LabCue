@@ -6,6 +6,7 @@ import json
 import threading
 import time
 import wave
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
@@ -243,3 +244,132 @@ def test_offline_verification_is_aggregate_and_detects_missing_caption(project, 
     assert min(result["inserted_audio_similarities"]) > 0.95
     output = json.dumps(result)
     assert not any(word in output for word in ("Instructor", "Step", "Wrong cue", str(root), root.name))
+
+
+@pytest.mark.parametrize("damage", ["missing", "wrong_text", "wrong_time", "changed_video"])
+def test_damaged_copy_is_hidden_and_repaired_locally(project, damage):
+    api, root, base, url = project
+    project_url = "/api/projects/" + root.parent.name
+    original = _digests(root)
+    draft = (root.parent / "project.json").read_bytes()
+    assert _wait(api, api.post(url))["status"] == "completed"
+    output = root / "extended"
+    assert api.get(project_url).json()["latest_export"]["extended_ready"]
+    with patch("extended._digest", side_effect=AssertionError("Range requests must reuse validation")):
+        assert api.get(base + "extended/extended.mp4", headers={"Range": "bytes=8-15"}).status_code == 206
+    if damage == "missing":
+        (output / "extended.vtt").unlink()
+    elif damage == "wrong_text":
+        vtt = output / "extended.vtt"
+        vtt.write_text(vtt.read_text("utf8").replace("Step &lt; 2", "Step &lt; 9"), "utf8")
+    elif damage == "wrong_time":
+        manifest = output / "timing.json"
+        info = json.loads(manifest.read_text("utf8"))
+        info["holds"][2]["start"] += 0.125
+        manifest.write_text(json.dumps(info), "utf8")
+    else:
+        video = output / "extended.mp4"
+        content = video.read_bytes()
+        video.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
+    damaged = {p.name: p.read_bytes() for p in output.iterdir()}
+    latest = api.get(project_url).json()["latest_export"]
+    assert not latest["extended_ready"] and latest["extended_issue"] == "incomplete"
+    assert "extended_timing" not in latest
+    for name in extended.FILES:
+        assert api.get(base + "extended/" + name).status_code == 404
+    assert api.post(base + "extend?revision=0").status_code == 409
+    with patch("media.local_voice", side_effect=AssertionError), patch("app.Azure", side_effect=AssertionError):
+        repaired = _wait(api, api.post(url))
+    assert repaired["status"] == "completed" and repaired["result"]["cached"] is False
+    backup, = root.glob(".extended-prior-*")
+    assert {p.name: p.read_bytes() for p in backup.iterdir()} == damaged
+    assert api.get(base + backup.name + "/timing.json").status_code == 404
+    assert _digests(root) == original
+    assert (root.parent / "project.json").read_bytes() == draft
+    assert verify(root)["matching_inserted_captions"] == 6
+    extended._checked_copy.cache_clear()
+    assert _wait(api, api.post(url))["result"]["cached"]
+
+
+def test_publish_failure_restores_damaged_copy(tmp_path, monkeypatch):
+    old = tmp_path / "extended"
+    old.mkdir()
+    (old / "extended.vtt").write_text("Manual work", "utf8")
+    staging = tmp_path / "complete"
+    staging.mkdir()
+    rename = Path.rename
+
+    def fail_publication(path, target):
+        if path == staging:
+            raise OSError("Could not publish")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", fail_publication)
+    with pytest.raises(OSError):
+        extended._publish(tmp_path, staging)
+    assert (old / "extended.vtt").read_text("utf8") == "Manual work"
+    assert not list(tmp_path.glob(".extended-prior-*"))
+
+
+def test_truncated_narration_and_invalid_review_do_not_start_a_job(project):
+    api, root, base, url = project
+    for name in ("pause-1.wav", "review.json"):
+        path = root / name
+        original = path.read_bytes()
+        path.write_bytes(original[:-100])
+        result = api.get("/api/projects/" + root.parent.name).json()["latest_export"]
+        assert result["extended_issue"] == "missing_source"
+        assert api.post(url).status_code == 422
+        assert not (root / ".extended-work").exists()
+        path.write_bytes(original)
+    assert api.get(base + "described.mp4").status_code == 200
+
+
+def test_incomplete_soundtrack_is_not_replaced_with_silence(project):
+    api, root, _, url = project
+    # Simulate a damaged standard MP4. Retain all five seconds of video but
+    # only the first second of audio. No new extended copy should be published.
+    media.ff(
+        "-i", root.parent / "source.mp4", "-map", "0:v", "-map", "0:a",
+        "-c:v", "copy", "-af", "atrim=duration=1", "-c:a", "aac", root / "described.mp4",
+    )
+    original = _digests(root)
+    failed = _wait(api, api.post(url))
+    assert failed["status"] == "failed" and "Incomplete standard audio" in failed["error"]
+    assert not (root / "extended").exists() and not (root / ".extended-work").exists()
+    assert _digests(root) == original
+
+
+def test_legacy_copy_reopens_and_new_clock_shifts_already_mixed_lines(project):
+    api, root, _, _ = project
+    folder = root.parent
+    data = app.record(folder)
+    data["busy"] = data["phrases"] = [{"start": 0, "end": 1, "text": "Instructor"}]
+    data["mode"] = "manual"
+    storage.save(folder, data)
+    # Two holds before a mixed line, a third at the end. Use the real audio mixer.
+    with patch("media.local_voice", side_effect=_tone):
+        result = api.post(f"/api/{folder.name}/render", json={"cues": data["cues"]}).json()
+    root = folder / result["version"]
+    base = f"/api/{folder.name}/exports/{root.name}/"
+    url = base + "extend?revision=" + str(result["revision"])
+    assert _wait(api, api.post(url))["status"] == "completed"
+    manifest = root / "extended/timing.json"
+    info = json.loads(manifest.read_text("utf8"))
+    assert info["video_sha256"] == hashlib.sha256((root / "extended/extended.mp4").read_bytes()).hexdigest()
+    del info["video_sha256"]
+    manifest.write_text(json.dumps(info), "utf8")
+    latest = api.get("/api/projects/" + folder.name).json()["latest_export"]
+    timing = latest["extended_timing"]
+    lines = {line["id"]: line for line in timing["lines"]}
+    assert list(lines) == [1, 2, 3, 4, 5, 6]
+    assert [h["id"] for h in info["holds"]] == [1, 2, 6]
+    assert lines[1]["start"] == info["holds"][0]["start"]
+    assert lines[3]["start"] == pytest.approx(1.5 + 34 / 24)
+    assert lines[6]["end"] < timing["duration"] == info["total_frames"] / 24
+    captions = api.get(base + "extended/extended.vtt").text
+    for line in lines.values():
+        assert f"{stamp(line['start'])} --> {stamp(line['end'])}\n[Audio description] Step &lt; {line['id']}" in captions
+    assert _wait(api, api.post(url))["result"]["cached"]
+    manifest.write_text("incomplete", "utf8")
+    assert api.get(base + "extended/extended.mp4").status_code == 404
