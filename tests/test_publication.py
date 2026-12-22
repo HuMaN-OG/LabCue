@@ -1,6 +1,8 @@
 """Filesystem-only publication checks, including a real open handle on Windows."""
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -69,3 +71,42 @@ def test_missing_generation_never_reveals_prior_copy(tmp_path):
     _copy(tmp_path / "extended", b"prior")
     (tmp_path / SELECTOR).write_bytes(b"0" * 32)
     assert not active_directory(tmp_path).exists()
+
+
+@pytest.mark.parametrize("moment", ["before", "after"])
+def test_worker_exit_at_commit_point(tmp_path, moment):
+    # Only a disposable child exits. No exception handler or finally block runs.
+    token = "a" * 32
+    old = _copy(tmp_path / (".extended-copy-" + token), b"old")
+    (tmp_path / SELECTOR).write_text(token, encoding="ascii")
+    stage = tmp_path / ".extended-work" / "complete"
+    _copy(stage, b"new")
+    script = """
+import os
+import sys
+from pathlib import Path
+from bundles import publish, SELECTOR
+
+root = Path(sys.argv[1])
+replace = os.replace
+def interrupt(source, target):
+    assert target == root / SELECTOR
+    if sys.argv[2] == 'after':
+        replace(source, target)
+    os._exit(70)
+
+os.replace = interrupt
+publish(root, root / '.extended-work' / 'complete')
+"""
+    child = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path), moment],
+        cwd=Path(__file__).resolve().parents[1],
+        timeout=20,
+        check=False,
+    )
+    assert child.returncode == 70
+    expected = b"old" if moment == "before" else b"new"
+    assert (active_directory(tmp_path) / "extended.mp4").read_bytes() == expected
+    assert (old / "extended.mp4").read_bytes() == b"old"
+    publish(tmp_path, _copy(stage, b"retry"))
+    assert (active_directory(tmp_path) / "extended.mp4").read_bytes() == b"retry"
