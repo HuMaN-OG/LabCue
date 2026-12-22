@@ -13,6 +13,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import extended
 import media
 from timeline import stamp
 
@@ -70,12 +71,22 @@ def verify(root):
     fps = info["fps"]
     if info["version"] != root.name or fps != 24:
         raise ValueError("Unexpected export version or frame rate.")
+    _, expected_captions = extended._timeline(report, info)
+    blocks = set(captions.rstrip("\n").split("\n\n"))
     missed = {c["id"]: c for c in report["cues"] if c["start"] is None}
     frame_samples = RATE // fps
     base = _decode(root / "described.mp4")
     output = _decode(destination / "extended.mp4")
-    if abs(len(output) - info["total_frames"] * frame_samples) > frame_samples:
+    total = info["total_frames"] * frame_samples
+    output_delta = len(output) - total
+    if abs(output_delta) > frame_samples:
         raise ValueError("Unexpected extended audio length.")
+    # AAC packets and video frames have different lengths. Normalize only
+    # the comparison tail, never an insertion, hold boundary or saved file.
+    if output_delta < 0:
+        output = np.pad(output, (0, -output_delta))
+    else:
+        output = output[:total]
     # Empty source tails of at most a frame are padded for the 24 Hz timeline.
     needed = info["source_frames"] * frame_samples
     if len(base) < needed:
@@ -105,7 +116,7 @@ def verify(root):
         expected = f"{stamp(h['start'])} --> {stamp(h['end'])}\n[Audio description] " + escape(
             " ".join(row["text"].split())
         )
-        caption_matches += int(expected + "\n" in captions)
+        caption_matches += int(expected in blocks)
         cursor = cut
         offset += added
     if missed or needed + offset != info["total_frames"] * frame_samples:
@@ -116,6 +127,8 @@ def verify(root):
         "standard_narrated": sum(c["start"] is not None for c in report["cues"]),
         "insertions": len(similarities),
         "matching_inserted_captions": caption_matches,
+        "captions_match": captions == expected_captions,
+        "output_sample_delta": output_delta,
         "source_seconds": report["duration"],
         "extended_seconds": round(info["total_frames"] / fps, 3),
         "retained_audio_similarity": _similarity(retained),
@@ -140,6 +153,9 @@ if __name__ == "__main__":
     target.add_argument("--folder", type=Path, help="Trusted LabCue export directory containing review.json")
     args = parser.parse_args()
     try:
-        print(json.dumps(verify(args.folder or find_version(args.version)), indent=2))
-    except (ValueError, KeyError, OSError, TypeError):
+        result = verify(args.folder or find_version(args.version))
+        print(json.dumps(result, indent=2))
+        if not result["captions_match"] or result["matching_inserted_captions"] != result["insertions"]:
+            parser.exit(1, "Extended captions differ from the saved review. Rebuild the extended copy.\n")
+    except (ValueError, KeyError, OSError, TypeError, OverflowError):
         parser.exit(1, "Cannot verify this copy. Check the version, files and FFmpeg installation.\n")
