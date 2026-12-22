@@ -109,11 +109,16 @@ def verify(root):
         if not (cursor <= cut <= needed and cut + offset <= start < end <= cut + offset + added):
             raise ValueError("Narration falls outside its hold.")
         retained.append((base[cursor:cut], output[cursor + offset : cut + offset]))
-        voice = _decode(root / f"pause-{row['id']}.wav")
+        path = root / f"pause-{row['id']}.wav"
+        extended.check_voice_digest(path, row)
+        voice = _decode(path)
         if abs(len(voice) - (end - start)) > 1:
             raise ValueError("Saved line has a different length.")
         count = min(len(voice), end - start)
-        similarities.append(_similarity([(voice[:count], output[start : start + count])]))
+        similarity = _similarity([(voice[:count], output[start : start + count])])
+        if similarity is None:
+            raise ValueError("Silent narration in the saved line or its insertion.")
+        similarities.append(similarity)
         expected = f"{stamp(h['start'])} --> {stamp(h['end'])}\n[Audio description] " + escape(
             " ".join(row["text"].split())
         )
@@ -123,6 +128,9 @@ def verify(root):
     if missed or needed + offset != info["total_frames"] * frame_samples:
         raise ValueError("Missing holds or inconsistent timeline.")
     retained.append((base[cursor:needed], output[cursor + offset : needed + offset]))
+    retained_similarity = _similarity(retained)
+    if retained_similarity is None and np.any(base[:needed]):
+        raise ValueError("Missing original audio in the extended track.")
     return {
         "selected": len(report["cues"]),
         "standard_narrated": sum(c["start"] is not None for c in report["cues"]),
@@ -132,7 +140,7 @@ def verify(root):
         "output_sample_delta": output_delta,
         "source_seconds": report["duration"],
         "extended_seconds": round(info["total_frames"] / fps, 3),
-        "retained_audio_similarity": _similarity(retained),
+        "retained_audio_similarity": retained_similarity,
         "inserted_audio_similarities": similarities,
     }
 

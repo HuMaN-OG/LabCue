@@ -256,7 +256,7 @@ def test_damaged_copy_is_hidden_and_repaired_locally(project, damage):
     assert _wait(api, api.post(url))["status"] == "completed"
     output = root / "extended"
     assert api.get(project_url).json()["latest_export"]["extended_ready"]
-    with patch("extended._digest", side_effect=AssertionError("Range requests must reuse validation")):
+    with patch("extended.file_digest", side_effect=AssertionError("Range requests must reuse validation")):
         assert api.get(base + "extended/extended.mp4", headers={"Range": "bytes=8-15"}).status_code == 206
     if damage == "missing":
         (output / "extended.vtt").unlink()
@@ -412,3 +412,60 @@ def test_repair_locked_video_survives_reopen_and_serves_one_copy(project, monkey
     assert api.get("/api/projects/" + root.parent.name).json()["latest_export"]["extended_issue"] == "incomplete"
     assert _wait(api, api.post(url))["status"] == "completed"
     assert bundles.active_directory(root) != fresh
+
+
+def test_swapped_equal_length_narration_never_plays_under_wrong_caption(project):
+    api, root, base, url = project
+    expected = (root / "pause-1.wav").read_bytes()
+    other = (root / "pause-2.wav").read_bytes()
+    assert len(expected) == len(other) and expected != other
+    assert api.get(base + "pause-1.wav").content == expected
+    (root / "pause-1.wav").write_bytes(other)
+    assert api.get(base + "pause-1.wav").status_code == 404
+    assert api.get(base + "pause-2.wav").content == other
+    assert api.get("/api/projects/" + root.parent.name).json()["latest_export"]["extended_issue"] == "missing_source"
+    assert api.post(url).status_code == 422
+    assert api.get(base + "described.mp4").status_code == 200
+
+
+def test_legacy_narration_without_digest_still_plays_and_extends(project):
+    api, root, base, _ = project
+    folder = root.parent
+    path = root / "review.json"
+    report = json.loads(path.read_text("utf8"))
+    data = app.record(folder)
+    for rows in (report["cues"], data["latest_export"]["cues"]):
+        for row in rows:
+            row.pop("pause_sha256")
+    path.write_text(json.dumps(report), encoding="utf8")
+    storage.save(folder, data)
+    assert api.get(base + "pause-1.wav", headers={"Range": "bytes=0-3"}).content == b"RIFF"
+    assert _wait(api, api.post(base + "extend?revision=" + str(data["revision"])))["status"] == "completed"
+    assert verify(root)["captions_match"]
+
+
+def test_saved_voice_change_does_not_destroy_a_verified_video(project):
+    api, root, base, url = project
+    assert _wait(api, api.post(url))["status"] == "completed"
+    (root / "pause-1.wav").write_bytes((root / "pause-2.wav").read_bytes())
+    assert api.get(base + "pause-1.wav").status_code == 404
+    with pytest.raises(ValueError, match="Saved narration changed"):
+        verify(root)
+    assert api.get(base + "extended/extended.mp4").status_code == 200
+    assert _wait(api, api.post(url))["result"]["cached"]
+
+
+def test_voice_change_after_queue_check_stops_before_publication(project):
+    _, root, _, _ = project
+    original = _digests(root)
+    data = app.record(root.parent)
+
+    def edit_after_validation(step, _message):
+        if step == 1:
+            (root / "pause-1.wav").write_bytes((root / "pause-2.wav").read_bytes())
+
+    with pytest.raises(media.MediaError, match="Saved narration changed"):
+        extended.build(root, data, edit_after_validation)
+    assert not (root / ".extended-work").exists()
+    assert not (root / "extended").exists()
+    assert _digests(root) == original

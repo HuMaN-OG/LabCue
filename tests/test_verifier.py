@@ -89,3 +89,25 @@ def test_truncated_voice_is_not_an_aac_tail(example, monkeypatch):
     monkeypatch.setattr(checker, "_decode", lambda path: sounds[path.name])
     with pytest.raises(ValueError, match="different length"):
         checker.verify(example)
+
+
+def test_muted_insertion_fails_with_unchanged_length_and_captions(example, monkeypatch):
+    sounds = _audio()
+    sounds["extended.mp4"][15000:25800] = 0
+    monkeypatch.setattr(checker, "_decode", lambda path: sounds[path.name])
+    with pytest.raises(ValueError, match="Silent narration"):
+        checker.verify(example)
+
+
+@pytest.mark.parametrize("silent_source", [False, True])
+def test_total_loss_of_original_audio_is_distinct_from_a_silent_lesson(example, monkeypatch, silent_source):
+    sounds = _audio()
+    sounds["extended.mp4"][:12000] = 0
+    sounds["extended.mp4"][29000:] = 0
+    monkeypatch.setattr(checker, "_decode", lambda path: sounds[path.name])
+    if silent_source:
+        sounds["described.mp4"][:] = 0
+        assert checker.verify(example)["retained_audio_similarity"] is None
+    else:
+        with pytest.raises(ValueError, match="Missing original audio"):
+            checker.verify(example)
