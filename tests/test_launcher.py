@@ -81,6 +81,54 @@ if ($ErrorActionPreference -ne 'Stop') { throw 'Error preference leaked.' }
     )
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 and cmd.exe")
+def test_stopped_docker_entry_points(tmp_path):
+    # Use the same executable lookup as the launcher, without invoking real Docker.
+    program_files = tmp_path / "Program Files"
+    docker = program_files / "Docker/Docker/resources/bin/docker.exe"
+    docker.parent.mkdir(parents=True)
+    calls = tmp_path / "calls.txt"
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -OutputType ConsoleApplication -OutputAssembly $env:STUB_EXE -TypeDefinition @'
+public class Docker {
+    public static int Main(string[] args) {
+        System.IO.File.AppendAllText(System.Environment.GetEnvironmentVariable("STUB_LOG"),
+                                    string.Join(" ", args) + System.Environment.NewLine);
+        System.Console.Error.WriteLine("PRIVATE_PIPE_DIAGNOSTIC");
+        return 1;
+    }
+}
+'@
+"""],
+        env={**os.environ, "STUB_EXE": str(docker)},
+        check=True,
+        timeout=30,
+    )
+    env = {
+        **os.environ,
+        "ProgramFiles": str(program_files),
+        "ProgramFiles(x86)": str(program_files),
+        "PATH": str(docker.parent) + os.pathsep + os.environ["PATH"],
+        "STUB_LOG": str(calls),
+        "DOCKER_HOST": "tcp://127.0.0.1:1",
+    }
+    for command in (
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", "Start-LabCue.ps1"],
+        ["cmd.exe", "/d", "/c", "Start-LabCue.cmd"],
+    ):
+        calls.write_text("")
+        result = subprocess.run(
+            command, cwd=ROOT, env=env, input="\r\n", text=True, capture_output=True, timeout=30
+        )
+        message = result.stdout + result.stderr
+        assert result.returncode != 0
+        assert calls.read_text().splitlines() == ["info"], message
+        assert "Docker Desktop is not running. Start Docker Desktop" in " ".join(message.split())
+        assert "NativeCommandError" not in message and "PRIVATE_PIPE_DIAGNOSTIC" not in message
+
+
 def test_launcher_helpers(shell):
     subprocess.run(
         [
