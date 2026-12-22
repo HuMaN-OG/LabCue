@@ -864,9 +864,11 @@ def extended_file(job: str, version: str, name: str):
     if not re.fullmatch("[0-9a-f]{32}", version) or name not in extended.FILES:
         raise HTTPException(404)
     root = folder / version
-    if extended.inspect_copy(root) is None:
+    verified = extended.resolve_copy(root)
+    if verified is None:
         raise HTTPException(404)
-    return FileResponse(root / "extended" / name)
+    directory, _ = verified
+    return FileResponse(directory / name)
 
 
 @app.get("/api/{job}/exports/{version}/{name}")

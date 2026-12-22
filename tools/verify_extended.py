@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import extended
 import media
+from bundles import active_directory
 from timeline import stamp
 
 RATE = 24000
@@ -64,7 +65,7 @@ def _similarity(pairs):
 def verify(root):
     """Read a trusted version directory. No output media, paths, IDs or words in results."""
     root = root.resolve()
-    destination = root / "extended"
+    destination = active_directory(root)
     info = json.loads((destination / "timing.json").read_text("utf8"))
     report = json.loads((root / "review.json").read_text("utf8"))
     captions = (destination / "extended.vtt").read_text("utf8")
@@ -140,7 +141,14 @@ def find_version(prefix):
     if not re.fullmatch("[a-f0-9]{8,32}", prefix):
         raise ValueError("Use the 8 to 32 character hexadecimal export version.")
     jobs = Path(os.environ.get("LABCUE_DATA_DIR", ROOT / "data"))
-    matches = [p for p in jobs.glob("*/" + prefix + "*") if (p / "extended" / "timing.json").is_file()]
+    matches = []
+    for path in jobs.glob("*/" + prefix + "*"):
+        if not path.is_symlink() and re.fullmatch("[a-f0-9]{32}", path.name):
+            try:
+                if (active_directory(path) / "timing.json").is_file():
+                    matches.append(path)
+            except (OSError, ValueError):
+                continue
     if len(matches) != 1:
         raise ValueError("Use a unique version or specify the export directory with --folder.")
     return matches[0]

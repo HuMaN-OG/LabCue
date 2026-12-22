@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app
+import bundles
 import exports
 import extended
 import media
@@ -373,3 +374,41 @@ def test_legacy_copy_reopens_and_new_clock_shifts_already_mixed_lines(project):
     assert _wait(api, api.post(url))["result"]["cached"]
     manifest.write_text("incomplete", "utf8")
     assert api.get(base + "extended/extended.mp4").status_code == 404
+
+
+def test_repair_locked_video_survives_reopen_and_serves_one_copy(project, monkeypatch):
+    api, root, base, url = project
+    original = _digests(root)
+    draft = (root.parent / "project.json").read_bytes()
+    assert _wait(api, api.post(url))["status"] == "completed"
+    old = root / "extended"
+    (old / "extended.vtt").unlink()
+    rename = Path.rename
+
+    def locked(path, target):
+        if path == old:
+            raise PermissionError("Video in use")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", locked)
+    with (old / "extended.mp4").open("rb") as reader:
+        repaired = _wait(api, api.post(url))
+        assert repaired["status"] == "completed"
+        assert reader.read() == (old / "extended.mp4").read_bytes()
+    assert not (old / "extended.vtt").exists()
+    extended._checked_copy.cache_clear()
+    fresh = bundles.active_directory(root)
+    assert fresh != old
+    for name in extended.FILES:
+        assert api.get(base + "extended/" + name).content == (fresh / name).read_bytes()
+        assert api.get(base + fresh.name + "/" + name).status_code == 404
+    monkeypatch.setenv("LABCUE_DATA_DIR", str(root.parent.parent))
+    assert verify(find_version(root.name[:8]))["captions_match"]
+    assert _wait(api, api.post(url))["result"]["cached"]
+    assert _digests(root) == original
+    assert (root.parent / "project.json").read_bytes() == draft
+    (root / ".extended-active").write_text("../extended", encoding="ascii")
+    assert api.get(base + "extended/extended.mp4").status_code == 404
+    assert api.get("/api/projects/" + root.parent.name).json()["latest_export"]["extended_issue"] == "incomplete"
+    assert _wait(api, api.post(url))["status"] == "completed"
+    assert bundles.active_directory(root) != fresh

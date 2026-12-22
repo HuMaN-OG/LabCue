@@ -5,7 +5,6 @@ import json
 import math
 import re
 import shutil
-import uuid
 import wave
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 import media
+from bundles import SELECTOR, active_directory, publish as _publish
 from timeline import caption_text, stamp
 
 FILES = {"extended.mp4", "extended.vtt", "timing.json"}
@@ -40,19 +40,22 @@ def _signature(path):
 
 def inspect_copy(root):
     """Return verified playback times or None. Never serve a partial bundle."""
-    output = root / "extended"
-    if not output.is_dir() or output.is_symlink():
-        return None
+    result = resolve_copy(root)
+    return result[1] if result else None
+
+
+def resolve_copy(root):
+    """Keep the path used for validation paired with its verified timing."""
     try:
+        output = active_directory(root)
         files = [root / "review.json", *(output / name for name in sorted(FILES))]
-        return _checked_copy(root, tuple(_signature(path) for path in files))
+        return output, _checked_copy(root, output, tuple(_signature(path) for path in files))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         return None
 
 
 @lru_cache(maxsize=32)
-def _checked_copy(root, signature):
-    output = root / "extended"
+def _checked_copy(root, output, signature):
     review = json.loads((root / "review.json").read_text("utf8"))
     info = json.loads((output / "timing.json").read_text("utf8"))
     if info["version"] != root.name:
@@ -79,7 +82,7 @@ def status(root, latest):
         except media.MediaError:
             result["extended_issue"] = "missing_source"
         else:
-            if (root / "extended").exists() or (root / ".extended-work").exists():
+            if any((root / name).exists() for name in ("extended", ".extended-work", SELECTOR)):
                 result["extended_issue"] = "incomplete"
     return result
 
@@ -325,22 +328,6 @@ def _probe(output, total):
         raise media.MediaError("Extended video and audio lengths disagree. Standard export retained.")
 
 
-def _publish(root, output):
-    # A directory rename cannot replace a non-empty directory on Windows or
-    # POSIX. Keep a damaged copy private, including any manually edited files.
-    target = root / "extended"
-    if not target.exists():
-        output.rename(target)
-        return
-    prior = root / (".extended-prior-" + uuid.uuid4().hex)
-    target.rename(prior)
-    try:
-        output.rename(target)
-    except BaseException:
-        prior.rename(target)
-        raise
-
-
 def build(root: Path, data, progress):
     latest = data["latest_export"]
     if inspect_copy(root) is not None:
@@ -381,7 +368,12 @@ def build(root: Path, data, progress):
         (output / "extended.vtt").write_text(text, encoding="utf8")
         (output / "timing.json").write_text(json.dumps(report, indent=2), encoding="utf8")
         progress(4, "Saving extended video and captions")
-        _publish(root, output)
+        try:
+            _publish(root, output)
+        except PermissionError:
+            raise media.MediaError(
+                "Could not save the copy. Close the player, check folder permissions and retry."
+            ) from None
         return {"version": root.name, "cached": False}
     finally:
         shutil.rmtree(work, ignore_errors=True)
