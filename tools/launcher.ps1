@@ -1,4 +1,23 @@
 # Helpers are isolated so the launcher can be tested without stopping a real app.
+function Assert-LabCueDockerReady {
+    param([string]$DockerExe)
+    # Windows PowerShell 5.1 treats redirected native stderr as error records.
+    # A stopped daemon is an expected failure. Keep this exception local to info.
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $DockerExe info 2>&1 | Out-Null
+        $code = $LASTEXITCODE
+    } catch {
+        $code = -1
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($code -ne 0) {
+        throw 'Docker Desktop is not running. Start Docker Desktop and try again.'
+    }
+}
+
 function Assert-LabCuePort {
     param([string]$DockerExe, [int]$Port, [string]$Existing)
     $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()

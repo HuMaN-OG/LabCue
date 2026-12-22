@@ -3,7 +3,9 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -13,7 +15,9 @@ def test_windows_entry_points():
     ps = (ROOT / "Start-LabCue.ps1").read_text()
     assert 'Start-LabCue.ps1" %*' in cmd and "docker" not in cmd
     assert (
-        ps.index("Assert-LabCuePort $dockerExe")
+        ps.index("Assert-LabCueDockerReady $dockerExe")
+        < ps.index("Get-LabCueContainer $dockerExe")
+        < ps.index("Assert-LabCuePort $dockerExe")
         < ps.index("build -t")
         < ps.index("stop $existing")
     )
@@ -23,14 +27,61 @@ def test_windows_entry_points():
     assert "ValidateRange(1, 65535)" in ps
 
 
-def test_launcher_helpers():
-    import pytest
-
-    shell = shutil.which("pwsh") or shutil.which("powershell.exe")
+@pytest.fixture
+def shell():
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
     if not shell and os.getenv("GITHUB_ACTIONS"):
         pytest.fail("Install PowerShell to run the launcher checks on CI")
     if not shell:
         pytest.skip("PowerShell required for launcher helper checks")
+    return shell
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_native_stderr_probe(shell, tmp_path, code):
+    # A real native process writes to both streams on success and failure.
+    # Python takes the literal Docker subcommand "info" as its script path.
+    (tmp_path / "info").write_text(
+        "import sys\nprint('raw daemon output')\nprint('raw pipe error', file=sys.stderr)\n"
+        f"raise SystemExit({code})\n",
+        encoding="utf8",
+    )
+    result = subprocess.run(
+        [
+            shell,
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r"""
+$ErrorActionPreference = 'Stop'
+. $env:LABCUE_TEST_HELPERS
+try {
+    Assert-LabCueDockerReady $env:LABCUE_TEST_NATIVE
+    Write-Output 'ready'
+} catch {
+    Write-Output $_.Exception.Message
+}
+if ($ErrorActionPreference -ne 'Stop') { throw 'Error preference leaked.' }
+""",
+        ],
+        cwd=tmp_path,
+        timeout=20,
+        text=True,
+        capture_output=True,
+        check=True,
+        env={
+            **os.environ,
+            "LABCUE_TEST_HELPERS": str(ROOT / "tools/launcher.ps1"),
+            "LABCUE_TEST_NATIVE": sys.executable,
+        },
+    )
+    assert not result.stderr
+    assert result.stdout.strip() == (
+        "Docker Desktop is not running. Start Docker Desktop and try again." if code else "ready"
+    )
+
+
+def test_launcher_helpers(shell):
     subprocess.run(
         [
             shell,
