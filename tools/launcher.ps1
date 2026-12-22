@@ -1,4 +1,18 @@
 # Helpers are isolated so the launcher can be tested without stopping a real app.
+function Test-LabCueDocker {
+    param([string]$DockerExe)
+    # Windows PowerShell 5.1 turns redirected native stderr into error records.
+    # Only this probe should ignore them. A working daemon can also emit warnings.
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        & $DockerExe info 2>&1 | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    }
+}
+
 function Assert-LabCuePort {
     param([string]$DockerExe, [int]$Port, [string]$Existing)
     $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()

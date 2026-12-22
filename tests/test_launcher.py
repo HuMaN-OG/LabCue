@@ -3,7 +3,10 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,14 +26,93 @@ def test_windows_entry_points():
     assert "ValidateRange(1, 65535)" in ps
 
 
-def test_launcher_helpers():
-    import pytest
-
+@pytest.fixture
+def shell():
     shell = shutil.which("pwsh") or shutil.which("powershell.exe")
     if not shell and os.getenv("GITHUB_ACTIONS"):
         pytest.fail("Install PowerShell to run the launcher checks on CI")
     if not shell:
         pytest.skip("PowerShell required for launcher helper checks")
+    return shell
+
+
+def test_docker_probe_uses_exit_code_and_keeps_strict_mode(shell, tmp_path):
+    # A native process can write diagnostics on both success and failure.
+    (tmp_path / "info").write_text(
+        "import os, sys\nprint('probe diagnostic', file=sys.stderr)\n"
+        "sys.exit(int(os.environ['STUB_EXIT']))\n"
+    )
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", r"""
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+. $env:HELPERS
+foreach ($code in @(1, 0)) {
+    $env:STUB_EXIT = [string]$code
+    if ((Test-LabCueDocker $env:PYTHON_EXE) -ne ($code -eq 0)) { throw 'Bad probe result' }
+    if ($ErrorActionPreference -ne 'Stop' -or !$PSNativeCommandUseErrorActionPreference) {
+        throw 'Probe changed caller preferences'
+    }
+}
+"""],
+        cwd=tmp_path,
+        env={**os.environ, "HELPERS": str(ROOT / "tools/launcher.ps1"), "PYTHON_EXE": sys.executable},
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert b"probe diagnostic" not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 and cmd.exe")
+def test_stopped_docker_entry_points(tmp_path):
+    # Use the same executable lookup as the launcher, without invoking real Docker.
+    program_files = tmp_path / "Program Files"
+    docker = program_files / "Docker/Docker/resources/bin/docker.exe"
+    docker.parent.mkdir(parents=True)
+    calls = tmp_path / "calls.txt"
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -OutputType ConsoleApplication -OutputAssembly $env:STUB_EXE -TypeDefinition @'
+public class Docker {
+    public static int Main(string[] args) {
+        System.IO.File.AppendAllText(System.Environment.GetEnvironmentVariable("STUB_LOG"),
+                                    string.Join(" ", args) + System.Environment.NewLine);
+        System.Console.Error.WriteLine("PRIVATE_PIPE_DIAGNOSTIC");
+        return 1;
+    }
+}
+'@
+"""],
+        env={**os.environ, "STUB_EXE": str(docker)},
+        check=True,
+        timeout=30,
+    )
+    env = {
+        **os.environ,
+        "ProgramFiles": str(program_files),
+        "ProgramFiles(x86)": str(program_files),
+        "PATH": str(docker.parent) + os.pathsep + os.environ["PATH"],
+        "STUB_LOG": str(calls),
+        "DOCKER_HOST": "tcp://127.0.0.1:1",
+    }
+    for command in (
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", "Start-LabCue.ps1"],
+        ["cmd.exe", "/d", "/c", "Start-LabCue.cmd"],
+    ):
+        calls.write_text("")
+        result = subprocess.run(
+            command, cwd=ROOT, env=env, input="\r\n", text=True, capture_output=True, timeout=30
+        )
+        message = result.stdout + result.stderr
+        assert result.returncode != 0
+        assert calls.read_text().splitlines() == ["info"], message
+        assert "Docker Desktop is not running. Start Docker Desktop" in " ".join(message.split())
+        assert "NativeCommandError" not in message and "PRIVATE_PIPE_DIAGNOSTIC" not in message
+
+
+def test_launcher_helpers(shell):
     subprocess.run(
         [
             shell,
