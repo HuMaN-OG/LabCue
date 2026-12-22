@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +15,9 @@ def test_windows_entry_points():
     ps = (ROOT / "Start-LabCue.ps1").read_text()
     assert 'Start-LabCue.ps1" %*' in cmd and "docker" not in cmd
     assert (
-        ps.index("Assert-LabCuePort $dockerExe")
+        ps.index("Assert-LabCueDockerReady $dockerExe")
+        < ps.index("Get-LabCueContainer $dockerExe")
+        < ps.index("Assert-LabCuePort $dockerExe")
         < ps.index("build -t")
         < ps.index("stop $existing")
     )
@@ -28,7 +29,7 @@ def test_windows_entry_points():
 
 @pytest.fixture
 def shell():
-    shell = shutil.which("pwsh") or shutil.which("powershell.exe")
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
     if not shell and os.getenv("GITHUB_ACTIONS"):
         pytest.fail("Install PowerShell to run the launcher checks on CI")
     if not shell:
@@ -36,32 +37,48 @@ def shell():
     return shell
 
 
-def test_docker_probe_uses_exit_code_and_keeps_strict_mode(shell, tmp_path):
-    # A native process can write diagnostics on both success and failure.
+@pytest.mark.parametrize("code", [0, 1])
+def test_native_stderr_probe(shell, tmp_path, code):
+    # A real native process writes to both streams on success and failure.
+    # Python takes the literal Docker subcommand "info" as its script path.
     (tmp_path / "info").write_text(
-        "import os, sys\nprint('probe diagnostic', file=sys.stderr)\n"
-        "sys.exit(int(os.environ['STUB_EXIT']))\n"
+        "import sys\nprint('raw daemon output')\nprint('raw pipe error', file=sys.stderr)\n"
+        f"raise SystemExit({code})\n",
+        encoding="utf8",
     )
     result = subprocess.run(
-        [shell, "-NoProfile", "-NonInteractive", "-Command", r"""
+        [
+            shell,
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            r"""
 $ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $true
-. $env:HELPERS
-foreach ($code in @(1, 0)) {
-    $env:STUB_EXIT = [string]$code
-    if ((Test-LabCueDocker $env:PYTHON_EXE) -ne ($code -eq 0)) { throw 'Bad probe result' }
-    if ($ErrorActionPreference -ne 'Stop' -or !$PSNativeCommandUseErrorActionPreference) {
-        throw 'Probe changed caller preferences'
-    }
+. $env:LABCUE_TEST_HELPERS
+try {
+    Assert-LabCueDockerReady $env:LABCUE_TEST_NATIVE
+    Write-Output 'ready'
+} catch {
+    Write-Output $_.Exception.Message
 }
-"""],
+if ($ErrorActionPreference -ne 'Stop') { throw 'Error preference leaked.' }
+""",
+        ],
         cwd=tmp_path,
-        env={**os.environ, "HELPERS": str(ROOT / "tools/launcher.ps1"), "PYTHON_EXE": sys.executable},
-        check=True,
+        timeout=20,
+        text=True,
         capture_output=True,
-        timeout=30,
+        check=True,
+        env={
+            **os.environ,
+            "LABCUE_TEST_HELPERS": str(ROOT / "tools/launcher.ps1"),
+            "LABCUE_TEST_NATIVE": sys.executable,
+        },
     )
-    assert b"probe diagnostic" not in result.stdout + result.stderr
+    assert not result.stderr
+    assert result.stdout.strip() == (
+        "Docker Desktop is not running. Start Docker Desktop and try again." if code else "ready"
+    )
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell 5.1 and cmd.exe")

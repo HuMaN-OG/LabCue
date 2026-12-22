@@ -42,10 +42,7 @@ if (-not $dockerExe) {
     throw 'Docker Desktop (docker.exe) not found. Install Docker Desktop or run with -Native.'
 }
 
-if (-not (Test-LabCueDocker $dockerExe)) {
-    throw 'Docker Desktop is not running. Start Docker Desktop and try again.'
-}
-
+Assert-LabCueDockerReady $dockerExe
 $existing = Get-LabCueContainer $dockerExe
 Assert-LabCuePort $dockerExe $Port $existing
 
