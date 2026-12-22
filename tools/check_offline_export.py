@@ -61,7 +61,7 @@ def main():
         if repair["cached"] or extended.inspect_copy(version) is None or digests() != before:
             raise SystemExit("Repair failed or changed the saved review or standard files.")
         evidence = verify(version)
-        if (evidence["matching_inserted_captions"] != 1
+        if (not evidence["captions_match"] or evidence["matching_inserted_captions"] != 1
                 or (evidence["inserted_audio_similarities"][0] or 0) < 0.9
                 or (evidence["retained_audio_similarity"] or 0) < 0.9):
             raise SystemExit("Check decoded speech and captions in the repaired copy.")

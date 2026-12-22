@@ -13,7 +13,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import extended
 import media
+from bundles import active_directory
 from timeline import stamp
 
 RATE = 24000
@@ -63,19 +65,29 @@ def _similarity(pairs):
 def verify(root):
     """Read a trusted version directory. No output media, paths, IDs or words in results."""
     root = root.resolve()
-    destination = root / "extended"
+    destination = active_directory(root)
     info = json.loads((destination / "timing.json").read_text("utf8"))
     report = json.loads((root / "review.json").read_text("utf8"))
     captions = (destination / "extended.vtt").read_text("utf8")
     fps = info["fps"]
     if info["version"] != root.name or fps != 24:
         raise ValueError("Unexpected export version or frame rate.")
+    _, expected_captions = extended._timeline(report, info)
+    blocks = set(captions.rstrip("\n").split("\n\n"))
     missed = {c["id"]: c for c in report["cues"] if c["start"] is None}
     frame_samples = RATE // fps
     base = _decode(root / "described.mp4")
     output = _decode(destination / "extended.mp4")
-    if abs(len(output) - info["total_frames"] * frame_samples) > frame_samples:
+    total = info["total_frames"] * frame_samples
+    output_delta = len(output) - total
+    if abs(output_delta) > frame_samples:
         raise ValueError("Unexpected extended audio length.")
+    # AAC packets and video frames have different lengths. Normalize only
+    # the comparison tail, never an insertion, hold boundary or saved file.
+    if output_delta < 0:
+        output = np.pad(output, (0, -output_delta))
+    else:
+        output = output[:total]
     # Empty source tails of at most a frame are padded for the 24 Hz timeline.
     needed = info["source_frames"] * frame_samples
     if len(base) < needed:
@@ -97,28 +109,38 @@ def verify(root):
         if not (cursor <= cut <= needed and cut + offset <= start < end <= cut + offset + added):
             raise ValueError("Narration falls outside its hold.")
         retained.append((base[cursor:cut], output[cursor + offset : cut + offset]))
-        voice = _decode(root / f"pause-{row['id']}.wav")
+        path = root / f"pause-{row['id']}.wav"
+        extended.check_voice_digest(path, row)
+        voice = _decode(path)
         if abs(len(voice) - (end - start)) > 1:
             raise ValueError("Saved line has a different length.")
         count = min(len(voice), end - start)
-        similarities.append(_similarity([(voice[:count], output[start : start + count])]))
+        similarity = _similarity([(voice[:count], output[start : start + count])])
+        if similarity is None:
+            raise ValueError("Silent narration in the saved line or its insertion.")
+        similarities.append(similarity)
         expected = f"{stamp(h['start'])} --> {stamp(h['end'])}\n[Audio description] " + escape(
             " ".join(row["text"].split())
         )
-        caption_matches += int(expected + "\n" in captions)
+        caption_matches += int(expected in blocks)
         cursor = cut
         offset += added
     if missed or needed + offset != info["total_frames"] * frame_samples:
         raise ValueError("Missing holds or inconsistent timeline.")
     retained.append((base[cursor:needed], output[cursor + offset : needed + offset]))
+    retained_similarity = _similarity(retained)
+    if retained_similarity is None and np.any(base[:needed]):
+        raise ValueError("Missing original audio in the extended track.")
     return {
         "selected": len(report["cues"]),
         "standard_narrated": sum(c["start"] is not None for c in report["cues"]),
         "insertions": len(similarities),
         "matching_inserted_captions": caption_matches,
+        "captions_match": captions == expected_captions,
+        "output_sample_delta": output_delta,
         "source_seconds": report["duration"],
         "extended_seconds": round(info["total_frames"] / fps, 3),
-        "retained_audio_similarity": _similarity(retained),
+        "retained_audio_similarity": retained_similarity,
         "inserted_audio_similarities": similarities,
     }
 
@@ -127,7 +149,14 @@ def find_version(prefix):
     if not re.fullmatch("[a-f0-9]{8,32}", prefix):
         raise ValueError("Use the 8 to 32 character hexadecimal export version.")
     jobs = Path(os.environ.get("LABCUE_DATA_DIR", ROOT / "data"))
-    matches = [p for p in jobs.glob("*/" + prefix + "*") if (p / "extended" / "timing.json").is_file()]
+    matches = []
+    for path in jobs.glob("*/" + prefix + "*"):
+        if not path.is_symlink() and re.fullmatch("[a-f0-9]{32}", path.name):
+            try:
+                if (active_directory(path) / "timing.json").is_file():
+                    matches.append(path)
+            except (OSError, ValueError):
+                continue
     if len(matches) != 1:
         raise ValueError("Use a unique version or specify the export directory with --folder.")
     return matches[0]
@@ -140,6 +169,9 @@ if __name__ == "__main__":
     target.add_argument("--folder", type=Path, help="Trusted LabCue export directory containing review.json")
     args = parser.parse_args()
     try:
-        print(json.dumps(verify(args.folder or find_version(args.version)), indent=2))
-    except (ValueError, KeyError, OSError, TypeError):
+        result = verify(args.folder or find_version(args.version))
+        print(json.dumps(result, indent=2))
+        if not result["captions_match"] or result["matching_inserted_captions"] != result["insertions"]:
+            parser.exit(1, "Extended captions differ from the saved review. Rebuild the extended copy.\n")
+    except (ValueError, KeyError, OSError, TypeError, OverflowError):
         parser.exit(1, "Cannot verify this copy. Check the version, files and FFmpeg installation.\n")

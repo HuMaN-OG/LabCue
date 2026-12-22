@@ -359,6 +359,7 @@ def render(folder, edits, voice="en-US-JennyNeural", rate=1.0, job_id=None, fit_
             if row["start"] is None:
                 # Reuse synthesis for optional paused playback in the local player.
                 row["pause_audio"] = f"pause-{idx}.wav"
+                row["pause_sha256"] = extended.file_digest(wav)
                 os.replace(wav, output / row["pause_audio"])
         if _is_cancelled(job_id):
             raise media.MediaError("Render cancelled by user.")
@@ -864,9 +865,11 @@ def extended_file(job: str, version: str, name: str):
     if not re.fullmatch("[0-9a-f]{32}", version) or name not in extended.FILES:
         raise HTTPException(404)
     root = folder / version
-    if extended.inspect_copy(root) is None:
+    verified = extended.resolve_copy(root)
+    if verified is None:
         raise HTTPException(404)
-    return FileResponse(root / "extended" / name)
+    directory, _ = verified
+    return FileResponse(directory / name)
 
 
 @app.get("/api/{job}/exports/{version}/{name}")
@@ -876,6 +879,8 @@ def artifact(job: str, version: str, name: str):
         raise HTTPException(404)
     path = folder / version / name
     if not (path.parent / "review.json").is_file() or not path.is_file():
+        raise HTTPException(404)
+    if name.startswith("pause-") and not extended.voice_available(path):
         raise HTTPException(404)
     return FileResponse(path)
 

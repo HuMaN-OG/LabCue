@@ -5,7 +5,6 @@ import json
 import math
 import re
 import shutil
-import uuid
 import wave
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +12,8 @@ from pathlib import Path
 import numpy as np
 
 import media
+from bundles import SELECTOR, active_directory
+from bundles import publish as _publish
 from timeline import caption_text, stamp
 
 FILES = {"extended.mp4", "extended.vtt", "timing.json"}
@@ -24,9 +25,9 @@ PAD = 3  # 125 ms on each side of the additional voice
 PCM = ("-vn", "-ac", "2", "-ar", str(RATE), "-f", "s16le")
 
 
-def _digest(path):
-    with path.open("rb") as video:
-        return hashlib.file_digest(video, "sha256").hexdigest()
+def file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _signature(path):
@@ -40,19 +41,22 @@ def _signature(path):
 
 def inspect_copy(root):
     """Return verified playback times or None. Never serve a partial bundle."""
-    output = root / "extended"
-    if not output.is_dir() or output.is_symlink():
-        return None
+    result = resolve_copy(root)
+    return result[1] if result else None
+
+
+def resolve_copy(root):
+    """Keep the path used for validation paired with its verified timing."""
     try:
+        output = active_directory(root)
         files = [root / "review.json", *(output / name for name in sorted(FILES))]
-        return _checked_copy(root, tuple(_signature(path) for path in files))
+        return output, _checked_copy(root, output, tuple(_signature(path) for path in files))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         return None
 
 
 @lru_cache(maxsize=32)
-def _checked_copy(root, signature):
-    output = root / "extended"
+def _checked_copy(root, output, signature):
     review = json.loads((root / "review.json").read_text("utf8"))
     info = json.loads((output / "timing.json").read_text("utf8"))
     if info["version"] != root.name:
@@ -63,7 +67,7 @@ def _checked_copy(root, signature):
     video = output / "extended.mp4"
     # Older bundles predate the checksum. Check their streams and timeline too.
     _probe(video, info["total_frames"])
-    if "video_sha256" in info and info["video_sha256"] != _digest(video):
+    if "video_sha256" in info and info["video_sha256"] != file_digest(video):
         raise ValueError("The extended video changed.")
     return timing
 
@@ -79,7 +83,7 @@ def status(root, latest):
         except media.MediaError:
             result["extended_issue"] = "missing_source"
         else:
-            if (root / "extended").exists() or (root / ".extended-work").exists():
+            if any((root / name).exists() for name in ("extended", ".extended-work", SELECTOR)):
                 result["extended_issue"] = "incomplete"
     return result
 
@@ -97,27 +101,51 @@ def validate(root, latest):
     except (KeyError, OSError, TypeError, ValueError, RecursionError):
         raise media.MediaError("The saved review changed. Generate a new standard export first.") from None
     for row in missed:
-        name = f"pause-{row['id']}.wav"
-        if (
-            not re.fullmatch(r"pause-[1-9][0-9]*\.wav", name)
-            or row.get("pause_audio") != name
-            or (root / name).is_symlink()
-            or not (root / name).is_file()
-        ):
-            raise media.MediaError("Missing saved narration. Generate a new standard export first.")
-        try:
-            with wave.open(str(root / name), "rb") as wav:
-                count = wav.getnframes()
-                length = count / wav.getframerate()
-                if not count or abs(length - row["length"]) > 1 / wav.getframerate():
-                    raise ValueError
-                # A truncated file can still have a valid WAV header.
-                wav.setpos(count - 1)
-                if len(wav.readframes(1)) != wav.getnchannels() * wav.getsampwidth():
-                    raise ValueError
-        except (EOFError, OSError, ValueError, KeyError, TypeError, wave.Error, ZeroDivisionError):
-            raise media.MediaError("Incomplete saved narration. Generate a new standard export first.") from None
+        _validate_voice(root, row)
     return sorted(missed, key=lambda row: (row["at"], row["id"]))
+
+
+def check_voice_digest(path, row):
+    # Legacy exports only recorded the duration and the WAV filename.
+    if "pause_sha256" in row and file_digest(path) != row["pause_sha256"]:
+        raise media.MediaError("Saved narration changed. Generate a new standard export first.")
+
+
+def _validate_voice(root, row):
+    name = f"pause-{row['id']}.wav"
+    if (
+        not re.fullmatch(r"pause-[1-9][0-9]*\.wav", name)
+        or row.get("pause_audio") != name
+        or (root / name).is_symlink()
+        or not (root / name).is_file()
+    ):
+        raise media.MediaError("Missing saved narration. Generate a new standard export first.")
+    try:
+        check_voice_digest(root / name, row)
+        with wave.open(str(root / name), "rb") as wav:
+            count = wav.getnframes()
+            length = count / wav.getframerate()
+            if not count or abs(length - row["length"]) > 1 / wav.getframerate():
+                raise ValueError
+            # A truncated file can still have a valid WAV header.
+            wav.setpos(count - 1)
+            if len(wav.readframes(1)) != wav.getnchannels() * wav.getsampwidth():
+                raise ValueError
+    except (EOFError, OSError, ValueError, KeyError, TypeError, wave.Error, ZeroDivisionError):
+        raise media.MediaError("Incomplete saved narration. Generate a new standard export first.") from None
+
+
+def voice_available(path):
+    """Never stream a different line under an approved description."""
+    try:
+        review = json.loads((path.parent / "review.json").read_text("utf8"))
+        matches = [c for c in review["cues"] if c.get("pause_audio") == path.name and c["start"] is None]
+        if len(matches) != 1:
+            return False
+        _validate_voice(path.parent, matches[0])
+        return True
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, RecursionError):
+        return False
 
 
 def _cut(audio, first, last, phrases, mixed, frames):
@@ -181,7 +209,12 @@ def _assemble(root, work, data, missed, mixed, frames, checkpoint):
             audio.seek(cursor * FRAME_BYTES)
             _copy_frames(audio, dest, cut - cursor)
             line = work / "line.pcm"
-            media.ff("-i", root / cue["pause_audio"], *PCM, line)
+            # A player or external editor can change the source after preflight.
+            # Check the exact bytes we hand to FFmpeg in the private work folder.
+            voice_input = work / "line.wav"
+            shutil.copyfile(root / cue["pause_audio"], voice_input)
+            check_voice_digest(voice_input, cue)
+            media.ff("-i", voice_input, *PCM, line)
             size = line.stat().st_size
             if not size or size % 4:
                 raise media.MediaError("The saved description has no usable audio.")
@@ -325,22 +358,6 @@ def _probe(output, total):
         raise media.MediaError("Extended video and audio lengths disagree. Standard export retained.")
 
 
-def _publish(root, output):
-    # A directory rename cannot replace a non-empty directory on Windows or
-    # POSIX. Keep a damaged copy private, including any manually edited files.
-    target = root / "extended"
-    if not target.exists():
-        output.rename(target)
-        return
-    prior = root / (".extended-prior-" + uuid.uuid4().hex)
-    target.rename(prior)
-    try:
-        output.rename(target)
-    except BaseException:
-        prior.rename(target)
-        raise
-
-
 def build(root: Path, data, progress):
     latest = data["latest_export"]
     if inspect_copy(root) is not None:
@@ -372,7 +389,7 @@ def build(root: Path, data, progress):
             "standard_lines": len(mixed),
             "extended_lines": len(mixed) + len(holds),
             "holds": holds,
-            "video_sha256": _digest(output / "extended.mp4"),
+            "video_sha256": file_digest(output / "extended.mp4"),
         }
         review = json.loads((root / "review.json").read_text("utf8"))
         if review["cues"] != latest["cues"] or review["phrases"] != data["phrases"]:
@@ -381,7 +398,12 @@ def build(root: Path, data, progress):
         (output / "extended.vtt").write_text(text, encoding="utf8")
         (output / "timing.json").write_text(json.dumps(report, indent=2), encoding="utf8")
         progress(4, "Saving extended video and captions")
-        _publish(root, output)
+        try:
+            _publish(root, output)
+        except PermissionError:
+            raise media.MediaError(
+                "Could not save the copy. Close the player, check folder permissions and retry."
+            ) from None
         return {"version": root.name, "cached": False}
     finally:
         shutil.rmtree(work, ignore_errors=True)

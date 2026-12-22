@@ -49,3 +49,15 @@ jobs:
         run: docker build -t labcue-local .
       - name: Verify offline recognition, narration and repair in the runtime image
         run: docker run --rm --network none labcue-local python tools/check_offline_export.py
+
+  windows-publication:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Repair a bundle with an open video handle
+        run: |
+          python -m pip install "pytest>=8,<10"
+          python -m pytest -q -s tests/test_publication.py
