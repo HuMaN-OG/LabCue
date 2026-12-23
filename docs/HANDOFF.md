@@ -1,4 +1,88 @@
-# LabCue engineering handoff · 17 December 2026
+# LabCue engineering handoff · 23 December 2026
+
+This dated snapshot is the current repository status. The 17 December record below is retained as historical context; references to “current”, “next” and pending work in that older section describe the state at that time, not today. This update changes documentation only. It does not modify any reviewed PR head.
+
+## Current repository and review graph
+
+- Repository: [HuMaN-OG/LabCue](https://github.com/HuMaN-OG/LabCue). Default branch `main` remains at `d5a174d8f4fd2ada256efe2c82574d087e7aa906`.
+- All seven open PRs are unmerged and mergeable. No formal PR review submissions or inline review threads were present when checked.
+- The original Antigravity Windows commit `e1fd1e303d27ca0e159f400cd1104537e8a701c9` remains an ancestor of PR #4 at `9835cd85b024263bef7482209b2d62bd226f31ff`. The existing PR heads were not changed.
+- The dependency chain is verified using GitHub compare: #6 → #5 → `main`; #8 → #6; #11 → #8; #9 → #4; #10 → #9. #4 is the exception: its head contains the preserved Windows commit and compares against current main as two commits ahead / six behind, with merge base `b5016b39934512b7a4e7e74ac604f486ad3b3005`. Do not retarget or merge it automatically.
+
+| PR | Base branch @ exact SHA | Head branch @ exact SHA | Compare result | Latest Actions |
+| --- | --- | --- | --- | --- |
+| [#4 · Windows launcher readiness](https://github.com/HuMaN-OG/LabCue/pull/4) | `main` @ `d5a174d8f4fd2ada256efe2c82574d087e7aa906` | `codex/labcue-launcher-readiness` @ `9835cd85b024263bef7482209b2d62bd226f31ff` | Diverged; ahead 2 / behind 6; merge base `b5016b39934512b7a4e7e74ac604f486ad3b3005` | [49515126265](https://github.com/HuMaN-OG/LabCue/actions/runs/49515126265) · 2 jobs passed |
+| [#5 · Localized review](https://github.com/HuMaN-OG/LabCue/pull/5) | `main` @ `d5a174d8f4fd2ada256efe2c82574d087e7aa906` | `codex/labcue-localized-review` @ `64360a40f90235f35bdd808bdcdfc149e8c2156f` | Ahead 7 / behind 0 | [49518478995](https://github.com/HuMaN-OG/LabCue/actions/runs/49518478995) · 2 jobs passed |
+| [#6 · Extended export](https://github.com/HuMaN-OG/LabCue/pull/6) | `codex/labcue-localized-review` @ `64360a40f90235f35bdd808bdcdfc149e8c2156f` | `codex/labcue-extended-export` @ `e25460fb2389a6a71133d5dc6c3afda67a2d0cb8` | Ahead 4 / behind 0 | [49567633715](https://github.com/HuMaN-OG/LabCue/actions/runs/49567633715) · 2 jobs passed |
+| [#8 · Export recovery](https://github.com/HuMaN-OG/LabCue/pull/8) | `codex/labcue-extended-export` @ `e25460fb2389a6a71133d5dc6c3afda67a2d0cb8` | `codex/labcue-export-recovery` @ `8153d22ad587692cc53325872b435ddf7a1222d7` | Ahead 4 / behind 0 | [50044930151](https://github.com/HuMaN-OG/LabCue/actions/runs/50044930151) · 2 jobs passed |
+| [#9 · Docker stopped probe fix](https://github.com/HuMaN-OG/LabCue/pull/9) | `codex/labcue-launcher-readiness` @ `9835cd85b024263bef7482209b2d62bd226f31ff` | `codex/labcue-docker-probe` @ `8d2846aa95f008f836c22848775974400e0e2012` | Ahead 1 / behind 0 | [51063502270](https://github.com/HuMaN-OG/LabCue/actions/runs/51063502270) · 3 jobs passed |
+| [#10 · Windows launcher regression](https://github.com/HuMaN-OG/LabCue/pull/10) | `codex/labcue-docker-probe` @ `8d2846aa95f008f836c22848775974400e0e2012` | `codex/labcue-docker-preflight` @ `c3c8193c734ccc60b59e1910f53d043b3c1df84a` | Ahead 2 / behind 0; additional diff is the launcher regression test | [51063972293](https://github.com/HuMaN-OG/LabCue/actions/runs/51063972293) · 3 jobs passed |
+| [#11 · Verifier and locked-file repair](https://github.com/HuMaN-OG/LabCue/pull/11) | `codex/labcue-export-recovery` @ `8153d22ad587692cc53325872b435ddf7a1222d7` | `codex/labcue-verify-and-repair` @ `8e2858c43eecb93bb2b264317e0bf546e159ccc3` | Ahead 4 / behind 0 | [51065725557](https://github.com/HuMaN-OG/LabCue/actions/runs/51065725557) · 3 jobs passed |
+
+### CI verification on the current PR heads
+
+GitHub Actions reports completed-success runs on all seven exact heads above. Job names and logs were inspected, not just the aggregate PR state.
+
+- #4, #5, #6 and #8 each passed the backend/frontend and Docker-build jobs on their recorded heads.
+- #9 passed backend/frontend, Docker build and the Windows launcher job. The Windows test runs PowerShell 5.1 with a native subprocess stub; it does not launch a live Docker Desktop daemon.
+- #10's latest full run passed backend/frontend, Docker build and Windows launcher jobs. The Windows regression test executes both actual `.cmd` and `.ps1` entry points against an isolated temporary `docker.exe` stub. The job log records **5 passed in 4.31 s**. Earlier run [51063971467](https://github.com/HuMaN-OG/LabCue/actions/runs/51063971467) also passed.
+- #11's backend/frontend job ran `python -m pytest -q`: **108 passed, 1 skipped, 1 Starlette deprecation warning in 45.31 s**; the frontend build/typecheck and Playwright browser smoke steps passed. Its Docker job ran `tools/check_offline_export.py` with networking disabled: 3 phrases recognized, repair passed, one inserted caption matched, retained audio similarity 0.999672 and inserted similarity 0.999927. Its Windows publication job ran `tests/test_publication.py` on a Windows runner: **10 passed in 0.16 s**. That open-handle fixture uses synthetic file bytes, not the private recording or a real MP4 playback session.
+- These are GitHub Actions results associated with the exact remote heads. They are not a new local checkout/test run by this handoff session. The combined-status API returned no legacy commit statuses; the workflow-run records above are the CI evidence.
+
+### Branch rules and admin-only metadata
+
+The branch-list response for `main` reported `protected: false`; its branch-protection object reported `enabled: false` and no required status checks. The repository rulesets endpoint returned an empty list. The dedicated `GET /branches/main/protection` endpoint returned **403 Resource not accessible by integration**. Accordingly, the accessible GitHub metadata shows no protection/rulesets, but admin-only protection details remain **pending**; no settings were changed. All current branch-list entries were reported unprotected.
+
+## Independent evidence: private recording (Antigravity)
+
+The owner's Antigravity report dated 22 December is separate from CI and synthetic fixtures. It tested the same private 163.37 s, 1080p recording and the same six previously approved selections on #6 `e25460f` and #8 `8153d22`. No private transcript, media, project identifier, precise timestamps or frames are reproduced here.
+
+- On both heads, 12 native detections matched the six baseline selections (6/6); OCR produced 12/12 non-empty outputs, ASR found 23 phrases and the audio analysis reported 53 audible spans.
+- Both the standard mix and the optional pause-fitted mix contained **0/6** of the approved missed lines; all six remained player-only. No detected overlap was reported for those mixes.
+- The longer export contained all six inserted descriptions, six holds, 29 WebVTT cues and a duration of 195.542 s. The automated boundary check found 0/6 cuts inside an ASR phrase, but 1/6 inside an audible span. The reported pre-cut 50 ms RMS values were 0.0000–0.0002.
+- Antigravity did **not** perform human listening of those six transitions. These measurements do not establish that words were not clipped, duplicated, masked or unintelligible. The report explicitly leaves listener verification open.
+- The offline verifier failed on #6 and #8 because AAC decoding returned 4,692,992 samples against 4,693,000 expected (−8 samples, 0.33 ms at 24 kHz). A separately padded diagnostic produced similarity values but was not a successful verifier run. On #8, damaged-caption recovery rebuilt the extended copy while all eight original standard-file SHA-256 digests stayed unchanged; Docker restart persistence also passed.
+- **No private-recording repeat is reported on #11 at `8e2858c`.** The private 0/6 standard-mix result and six-line extended result must not be attributed to #11 or represented as proof that #11 fixes intelligibility.
+
+## Synthetic, disposable and CI evidence
+
+Keep the following separate from the private recording results.
+
+- #5's synthetic detector benchmark reported 26/0/0 and 9/0/0 TP/FP/FN on the original and additional clip sets (F1 1.000); OCR reproduced 7/9 full-line results. Its stale-tab reanalysis, cancellation and restart checks passed in the independent report.
+- #6/#8's synthetic dense-export runs inserted and captioned 6/6 and 60/60 lines in longer MP4s (40.542 s and 465.417 s); the standard mixes remained 0/6 and 0/60. #8's browser/recovery checks covered all 11 downloads, caption damage/rebuild, cue seek and restart. The network-disabled container check is a separate runtime check using the shipped image.
+- #9/#10 test the stopped-Docker path with isolated native process / `docker.exe` stubs on GitHub Windows runners. They establish deterministic launcher handling under those stubs, not a live Docker Desktop stop/start or actual volume-preservation test on the owner's machine.
+- #11 addresses the verifier's bounded AAC tail discrepancy by normalizing only the comparison tail within the existing one-frame tolerance, reporting the signed `output_sample_delta`, and checking inserted audio and the full caption timeline. Its synthetic verifier tests cover deltas from −1001 to +1001 samples, including −8, reject a truncated voice line and reject silent inserted narration.
+- #11 adds a generation selector in `bundles.py` so a complete new directory can be selected atomically when Windows refuses to rename a directory held open by playback. Its publication tests cover an open file handle, a denied rename, interrupted selector replacement, invalid selectors, process exit around the commit point and retry.
+- #11 also protects newly rendered pause WAVs with `pause_sha256`. A disposable API test swaps two equal-length narration files and expects the altered file to return 404 rather than serve audio under the wrong caption. Legacy exports without a digest remain supported for compatibility; those older files cannot receive the same content-identity guarantee.
+
+## Reproducible defect status and next checks
+
+| Area | Current status | Required follow-up |
+| --- | --- | --- |
+| Lost/missed speech in the standard mix | Private trial on #6/#8 still measured 0/6 in standard and fitted mix. #11 does not change that scheduler result. | Do not claim standard-mix speech recovery. Compare by listening and reviewed annotations. |
+| AAC tail / verifier mismatch | Reproduced on #6/#8; #11 contains a bounded comparison fix and synthetic regression tests. | Repeat the exact private verifier check on #11 using the same approved recording privately; report only aggregate output and exact SHA. |
+| Open-file repair on Windows | Reproduced on #8; #11 changes publication to use a selector when directory rename is blocked. Synthetic real-handle Windows CI passed. | Retest repair while an actual MP4 is open in a Windows player and confirm the old file remains playable plus the new bundle resolves after restart. |
+| Stale narration file | Equal-length swapped WAV reproduced on disposable data; #11 adds digest validation and a regression test. | Keep digest-less legacy compatibility explicit; test newly generated exports and post-restart access on a disposable project. |
+| Stopped Docker Desktop | #4 failure reproduced; #9 handles native stderr/exit status, #10 covers both launcher entry points with a Windows stub. | Antigravity to test both entry points with Docker Desktop actually stopped and started, without risking the existing container or `labcue-data` volume. |
+
+Remaining independent checks: listen to all six private extended transitions on #11; native Windows Docker Desktop stop/start and actual playback-file lock; manual NVDA/Narrator traversal; full host reboot/persistence if still needed. Use disposable synthetic data for repair/restart and do not upload or publish private trial material.
+
+## Cloud, deployment and preservation boundaries
+
+The latest supplied Antigravity preflight reported Speech missing `AZURE_SPEECH_REGION` and `AZURE_SPEECH_KEY`, Vision unavailable/disabled without an approved key, and Foundry missing endpoint, deployment and API key. No live Azure request, resource provisioning, paid service, or public deployment was verified or authorized in this review. Preserve the local-first/offline path and server-side credentials. Any live provider test requires explicit owner consent and existing approved resources.
+
+No follow-up PR was merged, no branch was retargeted, and no reviewed head was force-pushed or rewritten during this update. The docs refresh is on a separate branch based on #11. Local workstation worktree state cannot be inspected through the connected GitHub API; the earlier Antigravity note about its local checkout is not treated as a current remote-state assertion.
+
+## Current coordination
+
+- [Issue #3](https://github.com/HuMaN-OG/LabCue/issues/3) remains the LC-02 task thread. The 23 December handoff-refresh claim and this documentation-only update are recorded there.
+- [Issue #7](https://github.com/HuMaN-OG/LabCue/issues/7) remains the extended-export / repair follow-up thread. Keep per-SHA evidence and private-trial aggregates there.
+- Antigravity owns independent private listening and native Windows/Docker Desktop validation. Codex documentation work is limited to this separate handoff branch.
+- Keep every follow-up open for independent review. No merge, paid resource, live cloud call or public deployment without explicit authorization.
+
+---
+
+## Historical handoff · 17 December 2026
 
 Codex owns [LC-03](https://github.com/HuMaN-OG/LabCue/issues/7) on `codex/labcue-export-recovery` from [PR 6](https://github.com/HuMaN-OG/LabCue/pull/6) at `e25460f`. Use issue 7 for the final review commit and CI links. [LC-02](https://github.com/HuMaN-OG/LabCue/issues/3) tracks the earlier reviews. Antigravity owns independent Windows, Docker, Azure and recording checks.
 
