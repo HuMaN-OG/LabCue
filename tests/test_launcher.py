@@ -106,14 +106,22 @@ public class Docker {
         check=True,
         timeout=30,
     )
-    env = {
-        **os.environ,
-        "ProgramFiles": str(program_files),
-        "ProgramFiles(x86)": str(program_files),
-        "PATH": str(docker.parent) + os.pathsep + os.environ["PATH"],
-        "STUB_LOG": str(calls),
-        "DOCKER_HOST": "tcp://127.0.0.1:1",
-    }
+    # Windows process environment keys are case-insensitive, but a plain Python
+    # dict can contain both PROGRAMFILES and ProgramFiles. Remove every spelling
+    # before setting the temporary lookup paths so CreateProcess sees one value.
+    env = dict(os.environ)
+    for key in tuple(env):
+        if key.casefold() in {"programfiles", "programfiles(x86)"}:
+            del env[key]
+    env.update(
+        {
+            "ProgramFiles": str(program_files),
+            "ProgramFiles(x86)": str(program_files),
+            "PATH": str(docker.parent) + os.pathsep + os.environ["PATH"],
+            "STUB_LOG": str(calls),
+            "DOCKER_HOST": "tcp://127.0.0.1:1",
+        }
+    )
     for command in (
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", "Start-LabCue.ps1"],
         ["cmd.exe", "/d", "/c", "Start-LabCue.cmd"],
