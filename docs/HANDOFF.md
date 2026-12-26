@@ -1,4 +1,63 @@
-# LabCue engineering handoff · 23 December 2026
+# LabCue engineering handoff · 26 December 2026
+
+This update records the owner's Antigravity report supplied on 26 December. The test results below are owner-reported local QA, not tests executed by this documentation session. Private media, transcripts, sample slices and workstation paths are intentionally excluded. The remote GitHub state is checked separately from the local checkout report.
+
+## Per-SHA independent QA
+
+### PR #11 · `8e2858c43eecb93bb2b264317e0bf546e159ccc3`
+
+**Private recording repeat — PASS as reported.** The same private 163.37 s recording and same six approved baseline selections were repeated on this exact head. Offline analysis reported 12 native cues (6/6 matched the baseline within ±0.5 s), 12/12 non-empty OCR outputs and 23 ASR phrases.
+
+- Both standard and pause-fitted mixes narrated **0/6** approved missed descriptions; all six remained player-only. All six had a recorded `pause_sha256`; no overlap was detected.
+- The extended copy inserted **6/6** holds, ran 195.542 s and contained 29 WebVTT cues. All eight standard exports remained unchanged.
+- The updated offline verifier exited 0. It reported `captions_match=true`, six matching inserted captions, a signed output tail delta of **−8 samples** (0.33 ms at 24 kHz), retained-audio similarity 0.999977 and inserted-audio similarities 0.999889–0.999951.
+- Antigravity reports listening to all six local transition windows: 0/6 clipped entries, 0 repeated words/captions, 0 clipped holds, and no abrupt entry/exit jumps. A timing observation remains: 1/6 cuts fell inside an audible span, adjacent to the next utterance's onset; the report says the opening syllable was retained. Caption matching was true, with maximum hold/cue error 0.0003 s. Treat this as listener-reported evidence, not an independently witnessed recording.
+- Browser playback, keyboard seek, damaged-caption detection, rebuild, Docker restart persistence and unchanged standard-export digests passed. Temporary private files were deleted after the run.
+
+**Windows locked-player repair — PASS as reported, with one environment limitation.** On native Windows, the publication unit suite passed 10/10. With an actual `vlc.exe` handle holding a synthetic MP4 open, the directory rename was denied as expected; publication selected a completed replacement through `.extended-active`, preserved the original file, and resolved the selected generation in a fresh Python process. A second locked repair updated the selector atomically. The bind-mounted Docker API repair also returned HTTP 200 and remained ready after container restart.
+
+Full native Windows `extended._encode()` was **BLOCKED** because the host lacked OpenCV, Tesseract and an FFmpeg build with libx264, and external downloads were throttled. The Docker bind-mount path was exercised separately. Repeated locked repairs retained old and prior generation directories; automatic pruning of unreferenced generations remains a cleanup consideration.
+
+### PR #10 · `c3c8193c734ccc60b59e1910f53d043b3c1df84a`
+
+**Live launcher behavior — PASS as reported.** Both `Start-LabCue.ps1` and `Start-LabCue.cmd` exited non-zero with recovery guidance while Docker Desktop was stopped. With Docker running, the guards rejected an occupied port, a non-LabCue container and a wrong-mount container; a valid LabCue container was recognized and health-checked. The owner's disposable data volume, reported as 136 files, remained intact.
+
+**Windows-host test harness — FAIL, separate from launcher behavior.** The owner's native Windows run reported 4 passed / 1 failed in `tests/test_launcher.py`. `test_stopped_docker_entry_points` inherited case variants such as `PROGRAMFILES` and `ProgramFiles` in the child environment, allowing the real Docker executable to be selected instead of the temporary stub. The earlier PR #10 GitHub Actions run was green, so that CI result did not expose this host-specific environment collision.
+
+A focused follow-up, [PR #13](https://github.com/HuMaN-OG/LabCue/pull/13), now branches from the exact #10 head and changes only `tests/test_launcher.py`. It removes all case variants of `ProgramFiles` and `ProgramFiles(x86)` before installing the temporary values. At the time of this snapshot, no Actions run had yet appeared for the new head. CI and a rerun on the original affected Windows host are still required.
+
+### PR #11 launcher comparison and synthetic checks
+
+On #11, before the #9/#10 launcher fixes, the PowerShell entry point exposed an unhandled `NativeCommandError` when Docker Desktop was stopped, and the older launcher was observed removing a disposable non-LabCue container before detecting a port collision. The PR #10 guards prevented the latter in the live checks described above.
+
+The owner also reports, separately from the private recording:
+- `LABCUE_REQUIRE_ASR=yes python -m pytest -q`: **109 passed, 2 warnings** in 137.66 s, with no skipped tests.
+- Network-disabled Docker runtime check: three phrases recognized, repair passed, captions matched, retained-audio similarity 0.999672 and inserted similarity 0.999927.
+- Frontend typecheck/build and browser smoke passed. Accessibility tooling reported 24 axe scans and 40 viewport-width checks across 320–1440 px and light/dark themes. These are automated scans, not manual screen-reader certification.
+- Narration hash tamper checks rejected equal-length swapped audio; corrupted captions/video metadata produced incomplete/missing-source states and rebuild remained possible.
+- Azure preflight found the Speech region/key missing. No live Azure, Vision, Foundry or cloud call was made. No resource was provisioned or public deployment performed.
+
+## Current limitations and next checks
+
+1. **Standard-mix narration is still 0/6 on the private recording.** The six lines are available in the player and the extended copy inserts them, but the standard/pause-fitted MP4 does not narrate them. Do not claim this branch solves standard-mix coverage or generalized speech recovery.
+2. **PR #13 remains unverified until CI and the original-host rerun pass.** Its change is test-environment isolation only; it does not change launcher runtime code.
+3. **Native Windows full encoding remains untested.** The real-player lock and Docker bind-mount repair passed, but the host's native encoder dependency set was incomplete.
+4. **Generation cleanup needs a policy.** Repeated locked repair can leave old unreferenced `.extended-copy-*` generations. Verify when/how safe pruning should occur without deleting a directory that a player still has open.
+5. Manual NVDA/Narrator review and full host reboot/persistence were not reported complete. Azure live-provider behavior remains untested and requires explicit consent plus existing approved resources.
+
+## Remote repository and branch state
+
+- Remote `main` is still `d5a174d8f4fd2ada256efe2c82574d087e7aa906` at this check. The owner separately reports the local `C:\\Users\\HP\\Desktop\\CODE\\LabCue` checkout was left untouched at local commit `b5016b3`; that local state is not the remote branch head.
+- PR #11 remains open at `8e2858c`; PR #12 remains open at `a6e8548`. The new launcher test follow-up [PR #13](https://github.com/HuMaN-OG/LabCue/pull/13) is based on #10 at `c3c8193`, with head `a892ce14bb9866c0abb9c84610e7b866ff43bcb7`.
+- This handoff update is on a separate documentation branch based on #12's exact head. It does not alter any existing review head.
+- The owner reports that QA used isolated detached worktrees and disposable containers/volumes/scratch folders; private media and slices were deleted immediately after verification. This is reported local cleanup, not something verified through the remote GitHub API.
+- The repository default branch and admin-only protection limitation remain as recorded below; no branch settings were changed.
+
+No PR was merged, no review head was force-pushed or rewritten, no paid resource or live Azure endpoint was used, and no public deployment was performed.
+
+---
+
+## Handoff snapshot · 23 December 2026 (superseded by the 26 December update)
 
 This dated snapshot is the current repository status. The 17 December record below is retained as historical context; references to “current”, “next” and pending work in that older section describe the state at that time, not today. This update changes documentation only. It does not modify any reviewed PR head.
 
